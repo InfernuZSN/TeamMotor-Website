@@ -17,10 +17,20 @@ function manilaDate(input) {
   return `${map.year}-${map.month}-${map.day}`;
 }
 
+/* Validate 'YYYY-MM-DD' as a real calendar date (rejects e.g. 2026-99-99 or 2026-02-30). */
+function isValidYmd(str) {
+  if (typeof str !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const [y, m, d] = str.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 /* 'YYYY-MM-DD' + n months, clamping the day (Jan 31 + 1 month = Feb 28/29). */
 function addMonths(dateStr, months) {
   const [y, m, d] = dateStr.slice(0, 10).split('-').map(Number);
-  const total = (m - 1) + months;
+  const wholeMonths = Math.trunc(Number(months) || 0);
+  const total = (m - 1) + wholeMonths;
   const ty = y + Math.floor(total / 12);
   const tm = ((total % 12) + 12) % 12;
   const dim = new Date(ty, tm + 1, 0).getDate();
@@ -39,4 +49,4 @@ function calculateWarrantyExpiry(startDateStr, duration, unit) {
 /* Shop-local "today" in Asia/Manila timezone. */
 const today = () => manilaDate(new Date());
 
-module.exports = { ymd, addMonths, addDays, calculateWarrantyExpiry, today, manilaDate, BUSINESS_TZ };
+module.exports = { ymd, addMonths, addDays, calculateWarrantyExpiry, today, manilaDate, isValidYmd, BUSINESS_TZ };

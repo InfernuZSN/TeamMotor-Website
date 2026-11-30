@@ -21,6 +21,17 @@ Boot.ready(function () {
   }
 
   function warrantyPeriodText(w, p) {
+    if (w && Number(w.duration) > 0) {
+      const n = Number(w.duration);
+      const u = String(w.unit || 'months');
+      return n + ' ' + (n === 1 ? u.replace(/s$/, '') : u);
+    }
+    const start = (w && (w.warrantyStart || w.purchaseDate) || '').slice(0, 10);
+    const exp = (w && w.warrantyExpiration || '').slice(0, 10);
+    if (start && exp) {
+      const days = Math.round((new Date(exp) - new Date(start)) / 86400000);
+      if (days > 0) return days + ' ' + (days === 1 ? 'day' : 'days');
+    }
     if (p && Number(p.warrantyDuration) > 0) {
       const n = Number(p.warrantyDuration);
       const u = String(p.warrantyUnit || 'months');
@@ -29,12 +40,6 @@ Boot.ready(function () {
     if (p && Number(p.warrantyDays) > 0) {
       const d = Number(p.warrantyDays);
       return d + ' ' + (d === 1 ? 'day' : 'days');
-    }
-    const start = (w.warrantyStart || w.purchaseDate || '').slice(0, 10);
-    const exp = (w.warrantyExpiration || '').slice(0, 10);
-    if (start && exp) {
-      const days = Math.round((new Date(exp) - new Date(start)) / 86400000);
-      if (days > 0) return days + ' ' + (days === 1 ? 'day' : 'days');
     }
     return '\u2014';
   }
@@ -77,7 +82,8 @@ Boot.ready(function () {
       if (statusFilter && r.currentStatus !== statusFilter) return false;
       const custName = r.customer ? r.customer.name.toLowerCase() : 'walk-in customer';
       const prodName = r.product ? r.product.name.toLowerCase() : '';
-      if (q && custName.indexOf(q) === -1 && prodName.indexOf(q) === -1 && r.w.id.toLowerCase().indexOf(q) === -1) return false;
+      const saleId = String(r.w.saleId || '').toLowerCase();
+      if (q && custName.indexOf(q) === -1 && prodName.indexOf(q) === -1 && String(r.w.id || '').toLowerCase().indexOf(q) === -1 && saleId.indexOf(q) === -1) return false;
       return true;
     });
     rows = pgW.slice(rows, q + '|' + statusFilter);
@@ -169,24 +175,28 @@ Boot.ready(function () {
       showToast('Please fill in both defect description and action taken.', 'danger');
       return;
     }
-    try {
-      const claim = await Api.post('/warranties/' + encodeURIComponent(warId) + '/claims', {
-        date: document.getElementById('claimDate').value, status: document.getElementById('claimStatus').value, description: desc, resolution: res
-      });
-      const existing = Store.get('warranties', []).find(function (x) { return x.id === warId; });
-      if (existing) {
-        const claims = (existing.claims || []).concat([claim]);
-        const nextW = Object.assign({}, existing, { claims: claims });
-        nextW.status = Utils.getWarrantyStatus(nextW);
-        Store.upsertItem('warranties', nextW);
+    await Utils.withBusy(document.getElementById('submitClaimBtn'), async function () {
+      try {
+        const claim = await Api.post('/warranties/' + encodeURIComponent(warId) + '/claims', {
+          date: document.getElementById('claimDate').value, status: document.getElementById('claimStatus').value, description: desc, resolution: res
+        });
+        const existing = Store.get('warranties', []).find(function (x) { return x.id === warId; });
+        if (existing) {
+          const claims = (existing.claims || []).concat([claim]);
+          const nextW = Object.assign({}, existing, { claims: claims });
+          nextW.status = Utils.getWarrantyStatus(nextW);
+          Store.upsertItem('warranties', nextW);
+        }
+        document.getElementById('warrantyClaimOverlay').classList.remove('open');
+        renderStats();
+        renderTable();
+        if (window.Notifications) Notifications.render();
+        if (Store.syncInBackground) Store.syncInBackground();
+        showToast('Warranty claim successfully recorded (' + claim.id + ').', 'ok');
+      } catch (err) {
+        showToast((err && err.message) || 'Failed to submit warranty claim.', 'danger');
       }
-      document.getElementById('warrantyClaimOverlay').classList.remove('open');
-      renderStats();
-      renderTable();
-      if (window.Notifications) Notifications.render();
-      if (Store.syncInBackground) Store.syncInBackground();
-      showToast('Warranty claim successfully recorded (' + claim.id + ').', 'ok');
-    } catch (err) { showToast(err.message, 'danger'); }
+    });
   }
 
   Boot.dom(function () {
@@ -229,6 +239,7 @@ Boot.ready(function () {
       });
     });
     window.addEventListener('store:refreshed', function () {
+      if (document.body.classList.contains('shift-locked')) return;
       renderStats();
       renderTable();
     });

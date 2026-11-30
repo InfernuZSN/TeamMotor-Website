@@ -6,7 +6,7 @@
 Boot.ready(function () {
   if (!initShell('customers')) return;
   const isAdmin = getSession().role === 'Admin';
-  let editingId = null, viewId = null;
+  let editingId = null, viewId = null, detailsSeq = 0;
   const $ = function (id) { return document.getElementById(id); };
   const openModal = function (id) { $(id).classList.add('open'); };
   const closeModal = function (id) { $(id).classList.remove('open'); };
@@ -72,10 +72,13 @@ Boot.ready(function () {
 
   async function openDetails(id) {
     viewId = id;
+    const seq = ++detailsSeq;
+    $('custViewTitle').textContent = 'Customer Details';
     $('custViewBody').innerHTML = '<p class="text-muted">Loading...</p>';
     openModal('custViewOverlay');
     try {
       const d = await Api.get('/customers/' + encodeURIComponent(id));
+      if (seq !== detailsSeq) return;
       const c = d.customer;
       $('custViewTitle').textContent = c.name + ' (' + c.id + ')';
       const products = Store.get('products', []);
@@ -94,9 +97,13 @@ Boot.ready(function () {
         (d.warranties.length ? '<div class="table-wrap"><table><thead><tr><th>Warranty</th><th>Product</th><th>Sale</th><th>Expires</th><th>Status</th></tr></thead><tbody>' +
           d.warranties.map(function (w) {
             const st = w.status, cls = st === 'Active' ? 'badge-ok' : st === 'Expiring Soon' ? 'badge-warn' : st === 'Claimed' ? 'badge-neutral' : 'badge-danger';
-            return '<tr><td>' + w.id + '</td><td>' + Utils.escapeHtml(w.productName || w.productId) + '</td><td>' + (w.saleId || '\u2014') + '</td><td>' + Utils.formatDate(w.warrantyExpiration.slice(0, 10) + 'T00:00:00') + '</td><td><span class="badge ' + cls + '">' + st + '</span></td></tr>';
+            const expStr = (w.warrantyExpiration || '').slice(0, 10);
+            return '<tr><td>' + Utils.escapeHtml(w.id) + '</td><td>' + Utils.escapeHtml(w.productName || w.productId) + '</td><td>' + Utils.escapeHtml(w.saleId || '\u2014') + '</td><td>' + (expStr ? Utils.formatDate(expStr + 'T00:00:00') : '\u2014') + '</td><td><span class="badge ' + cls + '">' + Utils.escapeHtml(st) + '</span></td></tr>';
           }).join('') + '</tbody></table></div>' : '<p class="text-muted">No warranties linked.</p>');
-    } catch (err) { $('custViewBody').innerHTML = '<p class="form-error">' + Utils.escapeHtml(err.message) + '</p>'; }
+    } catch (err) {
+      if (seq !== detailsSeq) return;
+      $('custViewBody').innerHTML = '<p class="form-error">' + Utils.escapeHtml(err.message) + '</p>';
+    }
   }
   function kv(label, value) { return '<div class="kv-item"><div class="hint kv-lbl" style="margin:0 0 3px;text-transform:uppercase;letter-spacing:.04em;font-weight:700;">' + label + '</div><div class="kv-val" style="font-weight:600;color:var(--ink);overflow-wrap:anywhere;word-break:break-word;">' + value + '</div></div>'; }
 
@@ -113,6 +120,7 @@ Boot.ready(function () {
       else if (ed) openForm(ed.dataset.edit);
       else if (de) {
         const c = Store.get('customers', []).find(function (x) { return x.id === de.dataset.deactivate; });
+        if (!c) return;
         confirmDialog('Mark ' + c.name + ' as inactive?', 'Their sales history and warranties stay linked. They will no longer appear in the POS customer list. You can reactivate them later.', async function () {
           try {
             const updated = await Api.del('/customers/' + encodeURIComponent(c.id));
@@ -133,6 +141,9 @@ Boot.ready(function () {
     });
     document.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', function () { closeModal(b.dataset.close); }); });
     document.querySelectorAll('.modal-overlay').forEach(function (o) { o.addEventListener('click', function (e) { if (e.target === o) o.classList.remove('open'); }); });
-    window.addEventListener('store:refreshed', render);
+    window.addEventListener('store:refreshed', function () {
+      if (document.body.classList.contains('shift-locked')) return;
+      render();
+    });
   });
 });

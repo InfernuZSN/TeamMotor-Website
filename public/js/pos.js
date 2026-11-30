@@ -14,7 +14,14 @@
    ========================================================================== */
 Boot.ready(function () {
   'use strict';
-  if (!initShell('pos')) return;
+  if (!initShell('pos')) {
+    const logoutBtn = document.getElementById('logoutBtn');
+    if (logoutBtn && !logoutBtn.dataset.logoutBound) {
+      logoutBtn.dataset.logoutBound = '1';
+      logoutBtn.addEventListener('click', logout);
+    }
+    return;
+  }
 
   /* ------------------------------------------------------------------ helpers */
   const $ = function (id) { return document.getElementById(id); };
@@ -212,7 +219,7 @@ Boot.ready(function () {
       '<span class="pt-tile-top"><span>' +
         (showCat && catName ? '<span class="pt-tile-cat">' + esc(catName) + '</span>' : '') +
         '<span class="pt-tile-name">' + esc(p.name) + '</span></span>' +
-        '<span class="pt-tile-media">' + (img ? '<img src="' + img + '" alt="">' : svg(Utils.categoryIcon(p.category))) + '</span></span>' +
+        '<span class="pt-tile-media">' + (img ? '<img src="' + esc(img) + '" alt="">' : svg(Utils.categoryIcon(p.category))) + '</span></span>' +
       '<span class="pt-tile-bottom"><span class="pt-tile-price">' + pesoShort(p.sellingPrice) + '</span>' + stockBadge(p, remaining) + '</span>' +
     '</button>';
   }
@@ -555,17 +562,17 @@ Boot.ready(function () {
     const el = $(id); el.classList.add('open');
     if (openStack.indexOf(id) === -1) openStack.push(id);
     syncInert();
-    const toggleBtn = $('sidebarToggle');
-    if (toggleBtn) toggleBtn.style.display = 'none';
+    if (typeof syncModalOpenClass === 'function') syncModalOpenClass();
+    else document.body.classList.toggle('modal-open', !!document.querySelector('.modal-overlay.open, .pt-overlay.open'));
     const f = focusId && $(focusId); if (f) setTimeout(function () { f.focus(); }, 30);
   }
   function closeModal(id) {
     $(id).classList.remove('open');
     const i = openStack.indexOf(id); if (i !== -1) openStack.splice(i, 1);
     syncInert();
+    if (typeof syncModalOpenClass === 'function') syncModalOpenClass();
+    else document.body.classList.toggle('modal-open', !!document.querySelector('.modal-overlay.open, .pt-overlay.open'));
     if (!openStack.length) {
-      const toggleBtn = $('sidebarToggle');
-      if (toggleBtn && window.innerWidth > 768) toggleBtn.style.display = '';
       focusSearch();
     }
   }
@@ -839,8 +846,8 @@ Boot.ready(function () {
         autoScanTimer = setTimeout(onSearchEnter, 180);
       }
     });
-    search.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); onSearchEnter(); } });
-    $('ptSearchClear').addEventListener('click', function () { clearSearch(); scanMsg(''); search.focus(); });
+    search.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(autoScanTimer); onSearchEnter(); } });
+    $('ptSearchClear').addEventListener('click', function () { clearTimeout(autoScanTimer); clearSearch(); scanMsg(''); search.focus(); });
 
     // fits my bike
     $('fitBtn').addEventListener('click', function (e) { e.stopPropagation(); toggleFitPop(); });
@@ -914,12 +921,50 @@ Boot.ready(function () {
 
     // header
     $('heldBtn').addEventListener('click', function () { renderHeldList(); openModal('heldOverlay'); });
-    $('logoutBtn').addEventListener('click', function () {
-      if (cart.length) { holdCurrent(); showToast('Open sale saved to Held orders.', 'info'); }   // never lose a customer's order on log out
-      logout();
-    });
+    const logoutBtn = $('logoutBtn');
+    if (logoutBtn && !logoutBtn.dataset.logoutBound) {
+      logoutBtn.dataset.logoutBound = '1';
+      logoutBtn.addEventListener('click', function () {
+        if (cart.length) { holdCurrent(); showToast('Open sale saved to Held orders.', 'info'); }   // never lose a customer's order on log out
+        logout();
+      });
+    }
     window.addEventListener('storage', function (e) {            // another tab on this terminal held / resumed something
       if (e.key === HELD_KEY) { renderHeldCount(); if ($('heldOverlay').classList.contains('open')) renderHeldList(); }
+    });
+    window.addEventListener('store:refreshed', function () {
+      if (document.body && document.body.classList.contains('shift-locked')) return;
+      if (cart.length) {
+        let changed = false;
+        const nextCart = [];
+        cart.forEach(function (c) {
+          const p = findProduct(c.productId);
+          if (!p || p.archived || p.stock <= 0 || isExpired(p)) {
+            changed = true;
+            return;
+          }
+          const nextQty = Math.min(c.qty, p.stock);
+          if (nextQty !== c.qty || round2(p.sellingPrice) !== round2(c.price) || p.name !== c.name || p.category !== c.category) {
+            changed = true;
+          }
+          nextCart.push({ productId: p.id, name: p.name, price: p.sellingPrice, qty: nextQty, category: p.category });
+        });
+        if (changed) {
+          cart = nextCart;
+          checkoutRequestId = null;
+        }
+      }
+      renderHeader();
+      renderCustomers();
+      renderFit();
+      renderTabs();
+      renderGrid();
+      renderCart();
+      renderInvoice();
+      if ($('payOverlay') && $('payOverlay').classList.contains('open')) {
+        if (!cart.length) closeModal('payOverlay');
+        else renderPayAmounts();
+      }
     });
 
     // held orders
@@ -974,7 +1019,13 @@ Boot.ready(function () {
       }
       const top = openStack[openStack.length - 1];
       if (top === 'payOverlay') {
-        if (e.key === 'Enter') { if (!$('confirmPayBtn').disabled) { e.preventDefault(); completeSale(); } return; }
+        if (e.key === 'Enter') {
+          const interactive = t && (t.closest ? t.closest('button, summary, a, select, textarea') : (['BUTTON', 'SUMMARY', 'A', 'SELECT', 'TEXTAREA'].indexOf(tag) !== -1 ? t : null));
+          const isConfirmBtn = interactive && interactive.id === 'confirmPayBtn';
+          if (interactive && !isConfirmBtn) return;
+          if (!$('confirmPayBtn').disabled) { e.preventDefault(); completeSale(); }
+          return;
+        }
         if (typing || e.ctrlKey || e.metaKey || e.altKey || method !== 'Cash') return;
         if (/^[0-9]$/.test(e.key) || e.key === '.') { pressKey(e.key); e.preventDefault(); }
         else if (e.key === 'Backspace') { pressKey('back'); e.preventDefault(); }

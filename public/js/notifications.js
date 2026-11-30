@@ -106,9 +106,16 @@ const Notifications = (function () {
   }
 
   async function markAllRead() {
-    try { await Api.post('/notifications/read-all'); } catch (err) { showToast(err.message, 'danger'); return; }
-    Store.set('notifications', Store.get('notifications', []).map(n => Object.assign({}, n, { read: true })));
+    const prev = Store.get('notifications', []);
+    Store.set('notifications', prev.map(n => Object.assign({}, n, { read: true })));
     render();
+    try {
+      await Api.post('/notifications/read-all');
+    } catch (err) {
+      Store.set('notifications', prev);
+      render();
+      if (typeof showToast === 'function') showToast(err.message, 'danger');
+    }
   }
 
   async function deleteOne(notifId) {
@@ -126,17 +133,19 @@ const Notifications = (function () {
   }
 
   async function clearAll() {
-    try { await Api.del('/notifications/clear-all'); } catch (err) { showToast(err.message, 'danger'); return; }
+    const prev = Store.get('notifications', []);
     const user = (typeof Api !== 'undefined' && Api.getUser) ? Api.getUser() : null;
     const isAdmin = user && user.role === 'Admin';
-    if (isAdmin) {
-      Store.set('notifications', []);
-    } else {
-      const prev = Store.get('notifications', []);
-      Store.set('notifications', prev.filter(n => n && n.targetRole === 'Admin'));
-    }
+    Store.set('notifications', isAdmin ? [] : prev.filter(n => n && n.targetRole === 'Admin'));
     render();
-    if (typeof showToast === 'function') showToast('All notifications deleted.', 'ok');
+    try {
+      await Api.del('/notifications/clear-all');
+      if (typeof showToast === 'function') showToast('All notifications deleted.', 'ok');
+    } catch (err) {
+      Store.set('notifications', prev);
+      render();
+      if (typeof showToast === 'function') showToast(err.message, 'danger');
+    }
   }
 
   /* Pull fresh alerts from the server (another cashier may have sold the last unit). */
@@ -144,26 +153,24 @@ const Notifications = (function () {
     try { Store.set('notifications', await Api.get('/notifications')); render(); } catch (e) { /* offline: keep what we have */ }
   }
 
+  let initialized = false;
   function init() {
     render();
+    if (initialized) return;
+    initialized = true;
     setInterval(poll, 60000);
-    const bell = document.getElementById('notifBell');
-    if (bell) {
-      bell.addEventListener('click', (e) => {
+    document.addEventListener('click', (e) => {
+      const bell = e.target && e.target.closest && e.target.closest('#notifBell');
+      const panel = document.getElementById('notifPanel');
+      if (bell) {
         e.stopPropagation();
-        const panel = document.getElementById('notifPanel');
         const accountDropdown = document.getElementById('accountDropdown');
         if (accountDropdown) accountDropdown.classList.remove('open');
         render();
-        panel.classList.toggle('open');
-      });
-    }
-    const panel = document.getElementById('notifPanel');
-    if (panel) {
-      panel.addEventListener('click', (e) => { e.stopPropagation(); });
-    }
-    document.addEventListener('click', () => {
-      const panel = document.getElementById('notifPanel');
+        if (panel) panel.classList.toggle('open');
+        return;
+      }
+      if (panel && e.target && panel.contains(e.target)) return;
       if (panel) panel.classList.remove('open');
     });
   }

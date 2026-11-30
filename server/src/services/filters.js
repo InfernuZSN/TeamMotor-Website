@@ -29,8 +29,9 @@ async function ensureDefaultFilters() {
     brandsAdded++;
   }
 
-  // If motorcycle_compatibility is empty, migrate from legacy collection if present, else seed defaults
-  if (!(await MotorcycleCompatibility.countDocuments())) {
+  const seeded = await Counter.findById(MOTO_SEED_MARKER);
+  // If not yet seeded and motorcycle_compatibility is empty, migrate from legacy collection if present, else seed defaults
+  if (!seeded && !(await MotorcycleCompatibility.countDocuments())) {
     let migrated = false;
     try {
       if (mongoose.connection && mongoose.connection.db) {
@@ -53,7 +54,7 @@ async function ensureDefaultFilters() {
       }
     }
   }
-  if (!(await Counter.findById(MOTO_SEED_MARKER))) {
+  if (!seeded) {
     await Counter.create({ _id: MOTO_SEED_MARKER, seq: 1 });
   }
 

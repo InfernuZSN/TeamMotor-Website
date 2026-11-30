@@ -548,6 +548,31 @@
     '</article>';
   }
 
+  function stripHtmlToText(html) {
+    const raw = String(html || '');
+    if (!raw) return '';
+    const noTags = raw.replace(/<[^>]*>/g, ' ');
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = noTags;
+      return (tmp.textContent || tmp.innerText || '').replace(/\s+/g, ' ').trim();
+    }
+    return noTags
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&mdash;/g, '\u2014')
+      .replace(/&ndash;/g, '\u2013')
+      .replace(/&ldquo;|&rdquo;/g, '"')
+      .replace(/&lsquo;|&rsquo;/g, "'")
+      .replace(/&rarr;/g, '\u2192')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   function renderGuideBody() {
     ensureModalInjected();
     const role = currentRole();
@@ -594,9 +619,9 @@
     if (q) {
       const matchedCards = [];
       topics.forEach(function (t) {
-        const topicMatch = t.title.toLowerCase().indexOf(q) !== -1 || t.subtitle.toLowerCase().indexOf(q) !== -1;
+        const topicMatch = stripHtmlToText(t.title).toLowerCase().indexOf(q) !== -1 || stripHtmlToText(t.subtitle).toLowerCase().indexOf(q) !== -1;
         t.cards.forEach(function (c) {
-          const textBlob = [c.title, c.intro || '', (c.steps || []).join(' '), c.tip || ''].join(' ').toLowerCase();
+          const textBlob = stripHtmlToText([c.title, c.intro || '', (c.steps || []).join(' '), c.tip || ''].join(' ')).toLowerCase();
           if (topicMatch || textBlob.indexOf(q) !== -1) {
             matchedCards.push(renderCardHtml(c, t.title));
           }

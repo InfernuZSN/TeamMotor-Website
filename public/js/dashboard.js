@@ -227,12 +227,15 @@ Boot.ready(function () {
   function viewWarranty(d) {
     const rows = d.warranties.map(function (w) { return { w: w, st: Utils.getWarrantyStatus(w, d.now) }; })
       .filter(function (r) { return r.st === 'Expiring Soon' || r.st === 'Active'; })
-      .sort(function (a, b) { return (a.st === b.st ? 0 : a.st === 'Expiring Soon' ? -1 : 1) || new Date(a.w.warrantyExpiration) - new Date(b.w.warrantyExpiration); });
+      .sort(function (a, b) { return (a.st === b.st ? 0 : a.st === 'Expiring Soon' ? -1 : 1) || String(a.w.warrantyExpiration || '').localeCompare(String(b.w.warrantyExpiration || '')); });
+    const todayStr = Utils.todayStr();
     return heading('Warranties', 'Expiring soon first, then active warranties', '<a href="warranty.html" class="btn btn-ghost btn-sm">Open Warranty</a>') +
       (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Product</th><th>Customer</th><th>Expires</th><th>Status</th></tr></thead><tbody>' +
         rows.map(function (r) {
           const w = r.w, c = d.customers.find(function (x) { return x.id === w.customerId; }), p = d.allProducts.find(function (x) { return x.id === w.productId; });
-          const left = Math.round((new Date(w.warrantyExpiration) - d.now) / DAY);
+          const expStr = String(w.warrantyExpiration || '').slice(0, 10);
+          const left = expStr ? Math.round((new Date(expStr) - new Date(todayStr)) / DAY) : 0;
+          const soonLabel = left <= 0 ? 'Expires today' : left + 'd left';
           const pCat = p ? p.category : 'motorcycles';
           const pId = p ? p.id : (w.productId || '');
           const pName = p ? p.name : (w.productName || 'Motorcycle');
@@ -240,7 +243,7 @@ Boot.ready(function () {
             '<svg viewBox="0 0 24 24" style="width:18px;height:18px;stroke-width:1.8;fill:none;">' + Utils.categoryIcon(pCat) + '</svg></div>' +
             '<div><div class="name">' + esc(pName) + '</div><div class="sub">' + esc(pId || '\u2014') + '</div></div></div></td>' +
             '<td>' + esc(c ? c.name : 'Walk-in Customer') + '</td>' +
-            '<td>' + Utils.formatDate(w.warrantyExpiration) + '</td><td><span class="badge ' + (r.st === 'Expiring Soon' ? 'badge-warn' : 'badge-ok') + '">' + (r.st === 'Expiring Soon' ? left + 'd left' : 'Active') + '</span></td></tr>';
+            '<td>' + Utils.formatDate(w.warrantyExpiration) + '</td><td><span class="badge ' + (r.st === 'Expiring Soon' ? 'badge-warn' : 'badge-ok') + '">' + (r.st === 'Expiring Soon' ? soonLabel : 'Active') + '</span></td></tr>';
         }).join('') + '</tbody></table></div>'
         : empty('shield', 'No upcoming warranty activity'));
   }
@@ -270,10 +273,12 @@ Boot.ready(function () {
 
   function viewPerf(d) {
     const ranked = Analytics.rankProductsBySales(d.products, d.periodSales);
-    const top = ranked.slice(0, 5), bottom = ranked.slice(-5).reverse();
-    const rows = top.map(function (r) { return { r: r, fast: true }; }).concat(bottom.filter(function (r) { return top.indexOf(r) === -1; }).map(function (r) { return { r: r, fast: false }; }));
+    const top = ranked.filter(function (r) { return r.unitsSold > 0; }).slice(0, 5);
+    const topSet = new Set(top);
+    const bottom = ranked.slice().reverse().filter(function (r) { return !topSet.has(r); }).slice(0, 5);
+    const rows = top.map(function (r) { return { r: r, fast: true }; }).concat(bottom.map(function (r) { return { r: r, fast: false }; }));
     return heading('Top / Slow Sellers', 'Units sold ' + PERIOD_LABEL[period] + ' vs. what is in stock (change the period above the cards)') +
-      (d.periodSales.length && rows.length ? '<div class="table-wrap"><table><thead><tr><th>Product</th><th class="text-right">Units sold</th><th class="text-right">In stock</th><th>Movement</th></tr></thead><tbody>' +
+      (top.length ? '<div class="table-wrap"><table><thead><tr><th>Product</th><th class="text-right">Units sold</th><th class="text-right">In stock</th><th>Movement</th></tr></thead><tbody>' +
         rows.map(function (x) {
           const p = x.r.product;
           return '<tr><td><div class="cell-product"><div class="cell-thumb thumb-' + p.category + '" data-prod-thumb-id="' + esc(p.id) + '" role="button" tabindex="0" aria-label="Preview ' + esc(p.name) + '">' +
@@ -305,7 +310,7 @@ Boot.ready(function () {
   }
   let refreshing = false;
   async function refresh() {
-    if (refreshing || document.hidden) return;
+    if (refreshing || document.hidden || document.body.classList.contains('shift-locked')) return;
     refreshing = true;
     try { await Store.refresh(); render(); stamp(true); renderSidebar('dashboard'); if (window.Notifications) Notifications.render(); }
     catch (e) { stamp(false); }
@@ -329,6 +334,7 @@ Boot.ready(function () {
     setInterval(refresh, 30000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
     window.addEventListener('store:refreshed', function () {
+      if (document.body.classList.contains('shift-locked')) return;
       if (!refreshing) { render(); stamp(true); }
     });
   });

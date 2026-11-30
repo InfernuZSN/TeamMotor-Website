@@ -1,6 +1,6 @@
 /* categories + suppliers + brands + motorcycle brands (Manage Filters) + products */
 const express = require('express');
-const { Category, Supplier, Brand, MotorcycleBrand, Product, InventoryTransaction } = require('../models');
+const { Category, Supplier, Brand, MotorcycleBrand, Product, InventoryTransaction, SaleItem, Warranty } = require('../models');
 const { adminOnly } = require('../middleware/auth');
 const { wrap, bad, notFound, conflict } = require('../utils/errors');
 const { nextId, nextSeq } = require('../utils/counters');
@@ -8,7 +8,7 @@ const { audit, diff } = require('../utils/audit');
 const { changeStock } = require('../services/inventory');
 const { refreshNotifications, createActivityNotification } = require('../services/notifications');
 const { UNIVERSAL_FIT } = require('../services/filters');
-const { calculateWarrantyExpiry, today } = require('../utils/dates');
+const { calculateWarrantyExpiry, today, isValidYmd } = require('../utils/dates');
 
 const categories = express.Router();
 const suppliers = express.Router();
@@ -16,51 +16,85 @@ const brands = express.Router();
 const motoBrands = express.Router();
 const products = express.Router();
 
+const UNSAFE_NAME_RE = /[<>"`]/;
+const CATEGORY_PREFIX_RE = /^[A-Z0-9]{2,6}$/;
+const PRODUCT_IMAGE_RE = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+\/=]+$/;
+
 /* ---------------- categories ---------------- */
 const PROTECTED_CATEGORY_ID = 'other-parts';
 categories.get('/', wrap(async (req, res) => res.json(await Category.find({}).sort({ name: 1 }).lean())));
 categories.post('/', adminOnly, wrap(async (req, res) => {
-  const name = String(req.body.name || '').trim();
+  const b = req.body || {};
+  if (b.name !== undefined && b.name !== null && typeof b.name !== 'string') throw bad('Category name must be a string.');
+  const name = String(b.name || '').trim();
   if (!name) throw bad('Category name is required.');
+  if (UNSAFE_NAME_RE.test(name)) throw bad('Category name contains invalid characters (<, >, ", or `).');
   const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  if (!id) throw bad('Category name must contain letters or numbers.');
   if (id === PROTECTED_CATEGORY_ID || id === 'others' || await Category.findOne({ $or: [{ id }, { name: new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') }] })) {
     throw conflict('That category already exists.');
   }
   const taken = (await Category.find({}).select('prefix')).map(c => c.prefix);
-  let prefix = (req.body.prefix || name.replace(/[^A-Za-z]/g, '').slice(0, 3)).toUpperCase().padEnd(3, 'X');
-  for (let i = 0; taken.includes(prefix) && i < 26; i++) prefix = prefix.slice(0, 2) + String.fromCharCode(65 + i);
-  if (taken.includes(prefix)) throw conflict('Could not derive a unique prefix.');
+  let prefix;
+  if (b.prefix !== undefined && b.prefix !== null && String(b.prefix).trim() !== '') {
+    if (typeof b.prefix !== 'string') throw bad('Category prefix must be a string.');
+    prefix = b.prefix.trim().toUpperCase();
+    if (!CATEGORY_PREFIX_RE.test(prefix)) throw bad('Category prefix must be 2 to 6 uppercase letters or digits.');
+    if (taken.includes(prefix)) throw conflict('Category prefix "' + prefix + '" is already in use.');
+  } else {
+    prefix = name.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase().padEnd(3, 'X');
+    for (let i = 0; taken.includes(prefix) && i < 26; i++) prefix = prefix.slice(0, 2) + String.fromCharCode(65 + i);
+    if (taken.includes(prefix)) throw conflict('Could not derive a unique prefix.');
+  }
   const cat = await Category.create({ id, name, prefix });
   await audit(req, 'category.create', 'category', id, { name, prefix });
   res.status(201).json(cat);
 }));
 categories.put('/:id', adminOnly, wrap(async (req, res) => {
-  const cat = await Category.findOne({ id: req.params.id });
+  const catId = String(req.params.id || '');
+  const cat = await Category.findOne({ id: catId });
   if (!cat) throw notFound('Category not found.');
   if (cat.id === PROTECTED_CATEGORY_ID) {
     throw bad('The "Others" category is a protected default and cannot be renamed or deactivated.');
   }
+  const b = req.body || {};
   const set = {};
-  if (req.body.name !== undefined) {
-    const name = String(req.body.name || '').trim();
+  if (b.name !== undefined) {
+    if (typeof b.name !== 'string') throw bad('Category name must be a string.');
+    const name = b.name.trim();
     if (!name) throw bad('Category name is required.');
+    if (UNSAFE_NAME_RE.test(name)) throw bad('Category name contains invalid characters (<, >, ", or `).');
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    if (!slug) throw bad('Category name must contain letters or numbers.');
+    if (slug === PROTECTED_CATEGORY_ID || slug === 'others') {
+      throw conflict('That category already exists.');
+    }
+    const dupName = await Category.findOne({ id: { $ne: cat.id }, name: sameName(name) }).lean();
+    if (dupName) throw conflict('That category already exists.');
     set.name = name;
   }
-  if (req.body.status !== undefined) {
-    if (!['Active', 'Inactive'].includes(req.body.status)) throw bad('Status must be Active or Inactive.');
-    set.status = req.body.status;
+  if (b.status !== undefined) {
+    if (!['Active', 'Inactive'].includes(b.status)) throw bad('Status must be Active or Inactive.');
+    set.status = b.status;
   }
-  if (req.body.prefix !== undefined) {
-    const prefix = String(req.body.prefix || '').trim().toUpperCase();
-    if (prefix) set.prefix = prefix;
+  if (b.prefix !== undefined) {
+    if (typeof b.prefix !== 'string') throw bad('Category prefix must be a string.');
+    const prefix = b.prefix.trim().toUpperCase();
+    if (!prefix || !CATEGORY_PREFIX_RE.test(prefix)) {
+      throw bad('Category prefix must be 2 to 6 uppercase letters or digits.');
+    }
+    const dupPrefix = await Category.findOne({ id: { $ne: cat.id }, prefix }).lean();
+    if (dupPrefix) throw conflict('Category prefix "' + prefix + '" is already in use.');
+    set.prefix = prefix;
   }
   const catBefore = cat.toObject ? cat.toObject() : cat;
-  const updated = await Category.findOneAndUpdate({ id: req.params.id }, { $set: set }, { new: true, runValidators: true });
+  const updated = await Category.findOneAndUpdate({ id: cat.id }, { $set: set }, { new: true, runValidators: true });
   await audit(req, 'category.update', 'category', updated.id, { name: updated.name, changes: diff(catBefore, updated, Object.keys(set)) });
   res.json(updated);
 }));
 categories.delete('/:id', adminOnly, wrap(async (req, res) => {
-  const cat = await Category.findOne({ id: req.params.id });
+  const catId = String(req.params.id || '');
+  const cat = await Category.findOne({ id: catId });
   if (!cat) throw notFound('Category not found.');
   if (cat.id === PROTECTED_CATEGORY_ID) {
     throw bad('The "Others" category is a protected default and cannot be deleted.');
@@ -75,24 +109,50 @@ categories.delete('/:id', adminOnly, wrap(async (req, res) => {
 }));
 
 /* ---------------- suppliers ---------------- */
+const SUPPLIER_FIELDS = ['name', 'contactPerson', 'contactNumber', 'email', 'address', 'status', 'lastDelivery'];
+function cleanSupplierFields(body, requireName) {
+  const b = body || {};
+  const out = {};
+  SUPPLIER_FIELDS.forEach(k => {
+    if (b[k] !== undefined) {
+      if (b[k] === null) {
+        out[k] = '';
+      } else if (typeof b[k] !== 'string') {
+        throw bad('Supplier ' + k + ' must be a string.');
+      } else {
+        out[k] = b[k].trim();
+      }
+    }
+  });
+  if (requireName && !out.name) throw bad('Supplier name is required.');
+  if (out.name !== undefined && !out.name) throw bad('Supplier name is required.');
+  if (out.status !== undefined && out.status !== '' && !['Active', 'Inactive'].includes(out.status)) {
+    throw bad('Status must be Active or Inactive.');
+  }
+  return out;
+}
+
 suppliers.get('/', wrap(async (req, res) => res.json(await Supplier.find({}).sort({ id: 1 }).lean())));
 suppliers.post('/', adminOnly, wrap(async (req, res) => {
-  if (!req.body.name) throw bad('Supplier name is required.');
-  const s = await Supplier.create(Object.assign({}, req.body, { id: await nextId('SUP', 3), status: req.body.status || 'Active' }));
+  const data = cleanSupplierFields(req.body, true);
+  if (!data.status) data.status = 'Active';
+  const s = await Supplier.create(Object.assign(data, { id: await nextId('SUP', 3) }));
   await audit(req, 'supplier.create', 'supplier', s.id, { name: s.name });
   res.status(201).json(s);
 }));
 suppliers.put('/:id', adminOnly, wrap(async (req, res) => {
-  const allowed = ['name', 'contactPerson', 'contactNumber', 'email', 'address', 'status', 'lastDelivery'];
-  const set = {}; allowed.forEach(k => { if (req.body[k] !== undefined) set[k] = req.body[k]; });
-  const sBefore = await Supplier.findOne({ id: req.params.id });
-  const s = await Supplier.findOneAndUpdate({ id: req.params.id }, { $set: set }, { new: true, runValidators: true });
-  if (!s) throw notFound('Supplier not found.');
+  const supId = String(req.params.id || '');
+  const set = cleanSupplierFields(req.body, false);
+  if (set.status === '') delete set.status;
+  const sBefore = await Supplier.findOne({ id: supId });
+  if (!sBefore) throw notFound('Supplier not found.');
+  const s = await Supplier.findOneAndUpdate({ id: supId }, { $set: set }, { new: true, runValidators: true });
   await audit(req, 'supplier.update', 'supplier', s.id, { name: s.name, changes: diff(sBefore, s, Object.keys(set)) });
   res.json(s);
 }));
 suppliers.delete('/:id', adminOnly, wrap(async (req, res) => {
-  const s = await Supplier.findOne({ id: req.params.id });
+  const supId = String(req.params.id || '');
+  const s = await Supplier.findOne({ id: supId });
   if (!s) throw notFound('Supplier not found.');
   const used = await Product.countDocuments({ supplier: s.id });
   if (used) throw conflict('"' + s.name + '" is still linked to ' + used + ' product(s) (archived ones count). Change their supplier first.');
@@ -109,24 +169,27 @@ suppliers.delete('/:id', adminOnly, wrap(async (req, res) => {
 const escRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const sameName = name => new RegExp('^' + escRe(name) + '$', 'i');
 function cleanName(v, label, max) {
+  if (v !== undefined && v !== null && typeof v !== 'string') throw bad(label + ' must be a string.');
   const name = String(v || '').trim().replace(/\s+/g, ' ');
   if (!name) throw bad(label + ' is required.');
+  if (UNSAFE_NAME_RE.test(name)) throw bad(label + ' contains invalid characters (<, >, ", or `).');
   if (name.length > max) throw bad(label + ' must be ' + max + ' characters or fewer.');
   return name;
 }
 
 brands.get('/', wrap(async (req, res) => res.json(await Brand.find({}).sort({ name: 1 }).lean())));
 brands.post('/', adminOnly, wrap(async (req, res) => {
-  const name = cleanName(req.body.name, 'Brand name', 30);
+  const name = cleanName(req.body && req.body.name, 'Brand name', 30);
   if (await Brand.findOne({ name: sameName(name) })) throw conflict('The brand "' + name + '" already exists.');
   const b = await Brand.create({ id: await nextId('BRD', 3), name });
   await audit(req, 'brand.create', 'brand', b.id, { name });
   res.status(201).json(b);
 }));
 brands.put('/:id', adminOnly, wrap(async (req, res) => {
-  const b = await Brand.findOne({ id: req.params.id });
+  const brandId = String(req.params.id || '');
+  const b = await Brand.findOne({ id: brandId });
   if (!b) throw notFound('Brand not found.');
-  const name = cleanName(req.body.name, 'Brand name', 30);
+  const name = cleanName(req.body && req.body.name, 'Brand name', 30);
   const dup = await Brand.findOne({ name: sameName(name), id: { $ne: b.id } });
   if (dup) throw conflict('The brand "' + name + '" already exists.');
   const oldName = b.name;
@@ -139,7 +202,8 @@ brands.put('/:id', adminOnly, wrap(async (req, res) => {
   res.json(b);
 }));
 brands.delete('/:id', adminOnly, wrap(async (req, res) => {
-  const b = await Brand.findOne({ id: req.params.id });
+  const brandId = String(req.params.id || '');
+  const b = await Brand.findOne({ id: brandId });
   if (!b) throw notFound('Brand not found.');
   const used = await Product.countDocuments({ brand: b.name });
   if (used) throw conflict('"' + b.name + '" is still used by ' + used + ' product(s) (archived ones count). Change their brand first.');
@@ -156,10 +220,10 @@ const compatUsers = entries => Product.countDocuments({ compatibility: { $in: en
 
 motoBrands.get('/', wrap(async (req, res) => res.json(await MotorcycleBrand.find({}).sort({ name: 1 }).lean())));
 motoBrands.post('/', adminOnly, wrap(async (req, res) => {
-  const name = cleanName(req.body.name, 'Motorcycle brand', 30);
+  const name = cleanName(req.body && req.body.name, 'Motorcycle brand', 30);
   if (await MotorcycleBrand.findOne({ name: sameName(name) })) throw conflict('The motorcycle brand "' + name + '" already exists.');
   const models = [];
-  (Array.isArray(req.body.models) ? req.body.models : []).forEach(m => {
+  (Array.isArray(req.body && req.body.models) ? req.body.models : []).forEach(m => {
     const model = cleanName(m, 'Model name', 30);
     if (!models.some(x => x.toLowerCase() === model.toLowerCase())) models.push(model);
   });
@@ -169,7 +233,8 @@ motoBrands.post('/', adminOnly, wrap(async (req, res) => {
   res.status(201).json(mb);
 }));
 motoBrands.delete('/:id', adminOnly, wrap(async (req, res) => {
-  const mb = await MotorcycleBrand.findOne({ id: req.params.id });
+  const motoId = String(req.params.id || '');
+  const mb = await MotorcycleBrand.findOne({ id: motoId });
   if (!mb) throw notFound('Motorcycle brand not found.');
   const used = mb.models.length ? await compatUsers(mb.models.map(m => mb.name + ' ' + m)) : 0;
   if (used) throw conflict('"' + mb.name + '" models are still used by ' + used + ' product(s) (archived ones count). Remove them from those products first.');
@@ -180,18 +245,20 @@ motoBrands.delete('/:id', adminOnly, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 motoBrands.post('/:id/models', adminOnly, wrap(async (req, res) => {
-  const mb = await MotorcycleBrand.findOne({ id: req.params.id });
+  const motoId = String(req.params.id || '');
+  const mb = await MotorcycleBrand.findOne({ id: motoId });
   if (!mb) throw notFound('Motorcycle brand not found.');
-  const model = cleanName(req.body.model, 'Model name', 30);
+  const model = cleanName(req.body && req.body.model, 'Model name', 30);
   if (mb.models.some(m => m.toLowerCase() === model.toLowerCase())) throw conflict(mb.name + ' ' + model + ' is already on the list.');
   const updated = await MotorcycleBrand.findOneAndUpdate({ id: mb.id }, { $push: { models: model } }, { new: true });
   await audit(req, 'moto.model_add', 'motorcycle_brand', mb.id, { name: mb.name, model });
   res.status(201).json(updated);
 }));
 motoBrands.delete('/:id/models/:model', adminOnly, wrap(async (req, res) => {
-  const mb = await MotorcycleBrand.findOne({ id: req.params.id });
+  const motoId = String(req.params.id || '');
+  const mb = await MotorcycleBrand.findOne({ id: motoId });
   if (!mb) throw notFound('Motorcycle brand not found.');
-  const model = req.params.model;
+  const model = String(req.params.model || '');
   if (!mb.models.includes(model)) throw notFound('Model not found.');
   const used = await compatUsers([mb.name + ' ' + model]);
   if (used) throw conflict(mb.name + ' ' + model + ' is still used by ' + used + ' product(s) (archived ones count). Remove it from those products first.');
@@ -203,18 +270,30 @@ motoBrands.delete('/:id/models/:model', adminOnly, wrap(async (req, res) => {
 /* ---------------- products ---------------- */
 const PRODUCT_FIELDS = ['name', 'brand', 'category', 'compatibility', 'compatYears', 'supplier', 'supplierRef', 'sku', 'description',
   'costPrice', 'sellingPrice', 'reorderLevel', 'warrantyDuration', 'warrantyUnit', 'warrantyType', 'warrantyDays', 'rubber', 'shelfLifeDuration', 'shelfLifeUnit', 'expirationDate', 'image', 'thumbnail', 'storageLocation'];
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const STRING_PRODUCT_FIELDS = ['name', 'brand', 'category', 'compatYears', 'supplier', 'supplierRef', 'sku', 'description', 'storageLocation'];
 
 function cleanProduct(body, isUpdate = false) {
+  const src = body || {};
   const out = {};
-  PRODUCT_FIELDS.forEach(k => { if (body[k] !== undefined) out[k] = body[k]; });
-  if (out.expirationDate !== undefined) {
+  PRODUCT_FIELDS.forEach(k => { if (src[k] !== undefined) out[k] = src[k]; });
+  STRING_PRODUCT_FIELDS.forEach(k => {
+    if (out[k] !== undefined) {
+      if (out[k] === null) out[k] = '';
+      else if (typeof out[k] !== 'string') throw bad(k + ' must be a string.');
+      else out[k] = out[k].trim();
+    }
+  });
+  if (isUpdate) {
+    delete out.expirationDate;
+  } else if (out.expirationDate !== undefined) {
     if (!out.expirationDate) out.expirationDate = null;
-    else if (!DATE_RE.test(out.expirationDate)) throw bad('Expiration date must be YYYY-MM-DD.');
+    else if (typeof out.expirationDate !== 'string' || !isValidYmd(out.expirationDate)) {
+      throw bad('Expiration date must be a valid calendar date (YYYY-MM-DD).');
+    }
   }
   if (out.shelfLifeDuration !== undefined) {
     const sDur = Number(out.shelfLifeDuration);
-    if (!Number.isFinite(sDur) || sDur <= 0) {
+    if (out.shelfLifeDuration === null || out.shelfLifeDuration === '' || typeof out.shelfLifeDuration === 'boolean' || !Number.isFinite(sDur) || sDur <= 0) {
       out.shelfLifeDuration = null;
       out.shelfLifeUnit = null;
     } else {
@@ -227,11 +306,18 @@ function cleanProduct(body, isUpdate = false) {
     out.expirationDate = calculateWarrantyExpiry(today(), out.shelfLifeDuration, out.shelfLifeUnit || 'days');
   }
   ['costPrice', 'sellingPrice', 'reorderLevel'].forEach(k => {
-    if (out[k] !== undefined && (!Number.isFinite(Number(out[k])) || Number(out[k]) < 0)) throw bad(k + ' must be a non-negative number.');
+    if (out[k] !== undefined) {
+      if (out[k] === null || out[k] === '' || typeof out[k] === 'boolean') {
+        throw bad(k + ' must be a non-negative number.');
+      }
+      const num = Number(out[k]);
+      if (!Number.isFinite(num) || num < 0) throw bad(k + ' must be a non-negative number.');
+      out[k] = num;
+    }
   });
   if (out.warrantyDuration !== undefined) {
     const dur = Number(out.warrantyDuration);
-    if (!Number.isFinite(dur) || dur <= 0) {
+    if (out.warrantyDuration === null || out.warrantyDuration === '' || typeof out.warrantyDuration === 'boolean' || !Number.isFinite(dur) || dur <= 0) {
       out.warrantyDuration = null;
       out.warrantyUnit = null;
       out.warrantyType = null;
@@ -245,8 +331,26 @@ function cleanProduct(body, isUpdate = false) {
       out.rubber = false;
     }
   }
-  if (out.image && out.image.length > 600000) throw bad('Product image is too large — resize it first.');
-  if (out.thumbnail && out.thumbnail.length > 250000) throw bad('Product thumbnail is too large.');
+  if (out.image !== undefined) {
+    if (out.image === null || out.image === '') {
+      out.image = '';
+    } else {
+      if (typeof out.image !== 'string' || !PRODUCT_IMAGE_RE.test(out.image)) {
+        throw bad('Product image must be a valid PNG, JPEG, WebP, or GIF data URL.');
+      }
+      if (out.image.length > 600000) throw bad('Product image is too large — resize it first.');
+    }
+  }
+  if (out.thumbnail !== undefined) {
+    if (out.thumbnail === null || out.thumbnail === '') {
+      out.thumbnail = '';
+    } else {
+      if (typeof out.thumbnail !== 'string' || !PRODUCT_IMAGE_RE.test(out.thumbnail)) {
+        throw bad('Product thumbnail must be a valid PNG, JPEG, WebP, or GIF data URL.');
+      }
+      if (out.thumbnail.length > 250000) throw bad('Product thumbnail is too large.');
+    }
+  }
   return out;
 }
 
@@ -264,7 +368,14 @@ async function checkFilterValues(data, before) {
   let fresh = [];
   if (data.compatibility !== undefined) {
     if (!Array.isArray(data.compatibility)) throw bad('Compatibility must be a list.');
-    const had = new Set((before ? before.compatibility || [] : []).map(x => x.toLowerCase()));
+    const cleaned = [];
+    for (const item of data.compatibility) {
+      if (typeof item !== 'string') throw bad('Each compatibility entry must be a string.');
+      const trimmed = item.trim();
+      if (trimmed) cleaned.push(trimmed);
+    }
+    data.compatibility = cleaned;
+    const had = new Set((before ? before.compatibility || [] : []).filter(x => typeof x === 'string').map(x => x.toLowerCase()));
     fresh = data.compatibility.filter(c => c !== UNIVERSAL_FIT && !had.has(c.toLowerCase()));
     if (fresh.length) {
       motoPromise = MotorcycleBrand.find({}).lean();
@@ -290,11 +401,31 @@ async function checkFilterValues(data, before) {
   }
 }
 
+async function idHasHistory(id) {
+  const re = sameName(id);
+  const [hasSale, hasWarranty] = await Promise.all([
+    SaleItem.exists({ productId: re }),
+    Warranty.exists({ productId: re })
+  ]);
+  return Boolean(hasSale || hasWarranty);
+}
+
+async function idIsOccupied(id) {
+  const re = sameName(id);
+  const [prod, hasSale, hasWarranty, hasTxn] = await Promise.all([
+    Product.exists({ id: re }),
+    SaleItem.exists({ productId: re }),
+    Warranty.exists({ productId: re }),
+    InventoryTransaction.exists({ productId: re })
+  ]);
+  return Boolean(prod || hasSale || hasWarranty || hasTxn);
+}
+
 const PRODUCT_ID_RE = /^[A-Za-z0-9\-_]+$/;
 
 products.get('/', wrap(async (req, res) => res.json(await Product.find({}).sort({ id: 1 }).lean())));
 products.get('/lookup/:code', wrap(async (req, res) => {
-  const code = req.params.code.trim();
+  const code = String(req.params.code || '').trim();
   const re = sameName(code);
   const p = await Product.findOne({ archived: { $ne: true }, $or: [{ id: re }, { sku: re }] }).lean();
   if (!p) throw notFound('No product matches "' + code + '".');
@@ -306,28 +437,38 @@ products.post('/', wrap(async (req, res) => {
   if (!data.name || !data.category) throw bad('Name and category are required.');
   if (data.sellingPrice === undefined) throw bad('Selling price is required.');
   const stock = Math.max(0, parseInt(req.body.stock, 10) || 0);
+  if (req.body.id !== undefined && req.body.id !== null && typeof req.body.id !== 'string') {
+    throw bad('Product ID must be a string.');
+  }
   const customId = req.body.id !== undefined && req.body.id !== null ? String(req.body.id).trim().toUpperCase() : '';
   if (customId && (customId.length > 40 || !PRODUCT_ID_RE.test(customId))) {
     throw bad('Product ID may only contain letters, numbers, dashes (-), and underscores (_) (max 40 characters).');
   }
 
-  const [cat, , existing] = await Promise.all([
-    Category.findOne({ id: data.category }).lean(),
+  const [cat, sup, , existing, hasHistory] = await Promise.all([
+    Category.findOne({ id: String(data.category) }).lean(),
+    data.supplier ? Supplier.findOne({ id: String(data.supplier) }).lean() : Promise.resolve(true),
     checkFilterValues(data, null),
-    customId ? Product.findOne({ id: sameName(customId) }).select('id').lean() : Promise.resolve(null)
+    customId ? Product.findOne({ id: sameName(customId) }).select('id').lean() : Promise.resolve(null),
+    customId ? idHasHistory(customId) : Promise.resolve(false)
   ]);
   if (!cat) throw bad('Unknown category.');
+  if (data.supplier && !sup) throw bad('Unknown supplier.');
 
   let id;
   if (customId) {
     if (existing) {
       throw conflict("Product ID '" + customId + "' is already in use. Please use a unique ID or update existing stock.");
     }
+    if (hasHistory) {
+      throw conflict("Product ID '" + customId + "' was used by a deleted product with sales history. Please choose a different ID.");
+    }
     id = customId;
+    await InventoryTransaction.deleteMany({ productId: sameName(id) });
   } else {
     do {
       id = cat.prefix + '-' + String(await nextSeq('PRD-' + cat.prefix)).padStart(3, '0');
-    } while (await Product.findOne({ id: sameName(id) }).select('id').lean());
+    } while (await idIsOccupied(id));
   }
   if (!data.sku) data.sku = 'TM-' + id;
   const now = new Date().toISOString();
@@ -373,12 +514,21 @@ products.post('/', wrap(async (req, res) => {
 }));
 
 products.put('/:id', adminOnly, wrap(async (req, res) => {
-  const before = await Product.findOne({ id: req.params.id });
+  const prodId = String(req.params.id || '');
+  const before = await Product.findOne({ id: prodId });
   if (!before) throw notFound('Product not found.');
   const data = cleanProduct(req.body, true);            // stock & batch expiry are NOT editable here — use stock-in/out or an adjustment
-  await checkFilterValues(data, before);
+  if (data.name !== undefined && !data.name) throw bad('Product name is required.');
+  if (data.category !== undefined && !data.category) throw bad('Category is required.');
+  const [cat, sup] = await Promise.all([
+    data.category !== undefined ? Category.findOne({ id: String(data.category) }).lean() : Promise.resolve(true),
+    data.supplier ? Supplier.findOne({ id: String(data.supplier) }).lean() : Promise.resolve(true),
+    checkFilterValues(data, before)
+  ]);
+  if (data.category !== undefined && !cat) throw bad('Unknown category.');
+  if (data.supplier && !sup) throw bad('Unknown supplier.');
   data.lastUpdated = new Date().toISOString();
-  const updated = await Product.findOneAndUpdate({ id: req.params.id }, { $set: data }, { new: true, runValidators: true });
+  const updated = await Product.findOneAndUpdate({ id: prodId }, { $set: data }, { new: true, runValidators: true });
   const changes = {};
   Object.keys(data).forEach(k => {
     if (k === 'lastUpdated' || k === 'image' || k === 'thumbnail') return;
@@ -390,8 +540,9 @@ products.put('/:id', adminOnly, wrap(async (req, res) => {
 }));
 
 products.post('/:id/archive', adminOnly, wrap(async (req, res) => {
-  const archived = req.body.archived !== false;
-  const p = await Product.findOneAndUpdate({ id: req.params.id }, { $set: { archived, lastUpdated: new Date().toISOString() } }, { new: true });
+  const prodId = String(req.params.id || '');
+  const archived = (req.body && req.body.archived) !== false;
+  const p = await Product.findOneAndUpdate({ id: prodId }, { $set: { archived, lastUpdated: new Date().toISOString() } }, { new: true });
   if (!p) throw notFound('Product not found.');
   await audit(req, archived ? 'product.archive' : 'product.unarchive', 'product', p.id, { name: p.name });
   const notification = await createActivityNotification({
@@ -407,12 +558,18 @@ products.post('/:id/archive', adminOnly, wrap(async (req, res) => {
 }));
 
 products.delete('/:id', adminOnly, wrap(async (req, res) => {
-  const p = await Product.findOne({ id: req.params.id });
+  const prodId = String(req.params.id || '');
+  const p = await Product.findOne({ id: prodId });
   if (!p) throw notFound('Product not found.');
-  await Promise.all([
+  const hasHistory = await idHasHistory(p.id);
+  const ops = [
     p.deleteOne(),
     audit(req, 'product.delete', 'product', p.id, { name: p.name, category: p.category })
-  ]);
+  ];
+  if (!hasHistory) {
+    ops.push(InventoryTransaction.deleteMany({ productId: sameName(p.id) }));
+  }
+  await Promise.all(ops);
   const notification = await createActivityNotification({
     key: 'event:product-delete:' + p.id + ':' + Date.now(),
     type: 'product-delete',

@@ -11,31 +11,48 @@ const { createActivityNotification } = require('../services/notifications');
 const PW_RE = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
 const checkPw = (pw) => { if (!PW_RE.test(String(pw || ''))) throw bad('Password must be at least 8 characters and include a letter and a number.'); };
 const PHOTO_RE = /^data:image\/[a-z+.-]+;base64,[A-Za-z0-9+/=]+$/;
+const SAFE_USER_SELECT = '-_id -__v -tokenVersion -passwordHash -resetOtpHash -resetOtpExpiresAt -resetOtpAttempts -resetOtpVerified';
+
+function cleanStr(val, label) {
+  if (val === undefined || val === null) return '';
+  if (typeof val !== 'string') throw bad(label + ' must be a string.');
+  return val.trim();
+}
 
 async function assertEmailFree(email, exceptId) {
-  const em = String(email || '').trim().toLowerCase();
+  const em = cleanStr(email, 'Email').toLowerCase();
   if (!em) return;
   const filter = { email: em };
-  if (exceptId) filter.id = { $ne: exceptId };
+  if (exceptId) filter.id = { $ne: String(exceptId) };
   if (await User.findOne(filter)) throw conflict('Duplicate value: email already exists.');
 }
 
 /* Admin: list / create / update / deactivate users. */
-router.get('/', adminOnly, wrap(async (req, res) => { res.json(await User.find({}).sort({ id: 1 }).lean()); }));
+router.get('/', adminOnly, wrap(async (req, res) => { res.json(await User.find({}).select(SAFE_USER_SELECT).sort({ id: 1 }).lean()); }));
 
 router.post('/', adminOnly, wrap(async (req, res) => {
-  const b = req.body;
-  if (!b.name || !b.username) throw bad('Name and username are required.');
+  const b = req.body || {};
+  const name = cleanStr(b.name, 'Name');
+  const username = cleanStr(b.username, 'Username').toLowerCase();
+  if (!name || !username) throw bad('Name and username are required.');
   if (!['Admin', 'Staff'].includes(b.role)) throw bad('Role must be Admin or Staff.');
+  let status = 'Active';
+  if (b.status !== undefined && b.status !== null && String(b.status).trim() !== '') {
+    if (typeof b.status !== 'string' || !['Active', 'Inactive'].includes(b.status.trim())) throw bad('Invalid status.');
+    status = b.status.trim();
+  }
+  const email = cleanStr(b.email, 'Email').toLowerCase();
+  const contactNumber = cleanStr(b.contactNumber, 'Contact number');
+  const birthDate = cleanStr(b.birthDate, 'Birth date');
   checkPw(b.password);
   const [, id, passwordHash] = await Promise.all([
-    assertEmailFree(b.email),
+    assertEmailFree(email),
     nextId('USR', 3),
-    bcrypt.hash(b.password, 10)
+    bcrypt.hash(String(b.password), 10)
   ]);
   const user = await User.create({
-    id, name: String(b.name).trim(), username: String(b.username).trim().toLowerCase(),
-    email: String(b.email || '').trim().toLowerCase(), role: b.role, status: 'Active', contactNumber: b.contactNumber || '', birthDate: b.birthDate || '',
+    id, name, username,
+    email, role: b.role, status, contactNumber, birthDate,
     dateAdded: today(), passwordHash
   });
   await audit(req, 'user.create', 'user', user.id, { username: user.username, name: user.name, role: user.role });
@@ -43,37 +60,55 @@ router.post('/', adminOnly, wrap(async (req, res) => {
 }));
 
 router.put('/:id', adminOnly, wrap(async (req, res) => {
-  const user = await User.findOne({ id: req.params.id }).select('+tokenVersion');
+  const userId = String(req.params.id || '');
+  const user = await User.findOne({ id: userId }).select('+tokenVersion');
   if (!user) throw notFound('User not found.');
-  const b = req.body, FIELDS = ['name', 'username', 'email', 'contactNumber', 'birthDate', 'role', 'status'];
+  const b = req.body || {}, FIELDS = ['name', 'username', 'email', 'contactNumber', 'birthDate', 'role', 'status'];
   const beforeDoc = {}; FIELDS.forEach(k => { beforeDoc[k] = user[k]; });
   if (user.id === req.user.id && ((b.role && b.role !== user.role) || (b.status && b.status !== 'Active'))) {
     throw forbidden('You cannot change your own role or deactivate yourself.');
   }
   if (b.email !== undefined) await assertEmailFree(b.email, user.id);
-  ['name', 'email', 'contactNumber', 'birthDate'].forEach(k => { if (b[k] !== undefined) user[k] = k === 'email' ? String(b[k]).trim().toLowerCase() : String(b[k]).trim(); });
-  if (b.username) user.username = String(b.username).trim().toLowerCase();
+  ['name', 'email', 'contactNumber', 'birthDate'].forEach(k => {
+    if (b[k] !== undefined) {
+      const val = cleanStr(b[k], k);
+      if (k === 'name' && !val) throw bad('Name cannot be empty.');
+      user[k] = k === 'email' ? val.toLowerCase() : val;
+    }
+  });
+  if (b.username !== undefined && b.username !== null && b.username !== '') {
+    const uname = cleanStr(b.username, 'Username').toLowerCase();
+    if (uname) user.username = uname;
+  }
   if (b.role) { if (!['Admin', 'Staff'].includes(b.role)) throw bad('Invalid role.'); user.role = b.role; }
   if (b.status) { if (!['Active', 'Inactive'].includes(b.status)) throw bad('Invalid status.'); user.status = b.status; }
-  if (b.password) { checkPw(b.password); user.passwordHash = await bcrypt.hash(b.password, 10); user.tokenVersion = (user.tokenVersion || 0) + 1; }
+  if (b.password) { checkPw(b.password); user.passwordHash = await bcrypt.hash(String(b.password), 10); user.tokenVersion = (user.tokenVersion || 0) + 1; }
   if (user.role !== beforeDoc.role || user.status !== beforeDoc.status) user.tokenVersion = (user.tokenVersion || 0) + 1;
   const ch = diff(beforeDoc, user, FIELDS), bf = {}, af = {};
   Object.keys(ch).forEach(k => { bf[k] = ch[k].from; af[k] = ch[k].to; });
-  const writes = [
-    user.save(),
+  await user.save();
+  const postOps = [
     audit(req, 'user.update', 'user', user.id, { targetUsername: user.username, targetName: user.name, before: bf, after: af, passwordReset: !!b.password })
   ];
-  if (b.password) writes.push(audit(req, 'user.password_change', 'user', user.id, { targetUserId: user.id, targetUsername: user.username, changedBy: 'admin' }));
-  await Promise.all(writes);
+  if (b.password) postOps.push(audit(req, 'user.password_change', 'user', user.id, { targetUserId: user.id, targetUsername: user.username, changedBy: 'admin' }));
+  if (user.username !== beforeDoc.username) {
+    await Shift.updateMany({ username: beforeDoc.username }, { $set: { username: user.username } });
+  }
+  if (user.status === 'Inactive' && beforeDoc.status !== 'Inactive') {
+    postOps.push(Shift.updateMany({ username: user.username, clockOut: null }, { $set: { clockOut: new Date().toISOString() } }));
+  }
+  await Promise.all(postOps);
   res.json(user);
 }));
 
 router.delete('/:id', adminOnly, wrap(async (req, res) => {
-  const user = await User.findOne({ id: req.params.id });
+  const userId = String(req.params.id || '');
+  const user = await User.findOne({ id: userId });
   if (!user) throw notFound('User not found.');
   if (user.id === req.user.id) throw forbidden('You cannot delete your own account.');
   await Promise.all([
     User.deleteOne({ id: user.id }),
+    Shift.updateMany({ username: user.username, clockOut: null }, { $set: { clockOut: new Date().toISOString() } }),
     audit(req, 'user.delete', 'user', user.id, { username: user.username, name: user.name, role: user.role })
   ]);
   res.json({ ok: true });
@@ -82,12 +117,18 @@ router.delete('/:id', adminOnly, wrap(async (req, res) => {
 /* Self-service profile (any authenticated user, own record only). */
 router.put('/me/profile', wrap(async (req, res) => {
   const user = await User.findOne({ id: req.user.id });
-  const b = req.body, PF = ['name', 'email', 'contactNumber', 'birthDate'], pBefore = {}; PF.forEach(k => { pBefore[k] = user[k]; });
+  const b = req.body || {}, PF = ['name', 'email', 'contactNumber', 'birthDate'], pBefore = {}; PF.forEach(k => { pBefore[k] = user[k]; });
   const photoBefore = user.photo || '';
   if (b.email !== undefined) await assertEmailFree(b.email, user.id);
-  ['name', 'email', 'contactNumber', 'birthDate'].forEach(k => { if (b[k] !== undefined) user[k] = k === 'email' ? String(b[k]).trim().toLowerCase() : String(b[k]).trim(); });
+  ['name', 'email', 'contactNumber', 'birthDate'].forEach(k => {
+    if (b[k] !== undefined) {
+      const val = cleanStr(b[k], k);
+      if (k === 'name' && !val) throw bad('Name cannot be empty.');
+      user[k] = k === 'email' ? val.toLowerCase() : val;
+    }
+  });
   if (b.photo !== undefined) {
-    if (b.photo && !PHOTO_RE.test(b.photo)) throw bad('Photo must be an image data URL.');
+    if (b.photo && (typeof b.photo !== 'string' || !PHOTO_RE.test(b.photo))) throw bad('Photo must be an image data URL.');
     user.photo = b.photo || '';
   }
   const pc = diff(pBefore, user, PF), pb = {}, pa = {};
@@ -105,7 +146,7 @@ router.put('/me/password', wrap(async (req, res) => {
   const user = await User.findOne({ id: req.user.id }).select('+passwordHash +tokenVersion');
   if (!(await bcrypt.compare(String(req.body.currentPassword || ''), user.passwordHash))) throw bad('Current password is incorrect.');
   checkPw(req.body.newPassword);
-  user.passwordHash = await bcrypt.hash(req.body.newPassword, 10);
+  user.passwordHash = await bcrypt.hash(String(req.body.newPassword), 10);
   user.tokenVersion = (user.tokenVersion || 0) + 1;
   await user.save();
   await audit(req, 'user.password_change', 'user', user.id, { targetUserId: user.id, targetUsername: user.username, changedBy: 'self' });
@@ -117,12 +158,30 @@ router.put('/me/password', wrap(async (req, res) => {
 router.get('/shifts/all', adminOnly, wrap(async (req, res) => { res.json(await Shift.find({}).sort({ clockIn: -1 }).limit(1000).lean()); }));
 router.get('/shifts/mine', wrap(async (req, res) => { res.json(await Shift.find({ username: req.user.username }).sort({ clockIn: -1 }).limit(200).lean()); }));
 router.post('/shifts/clock-in', wrap(async (req, res) => {
-  const open = await Shift.findOne({ username: req.user.username, clockOut: null });
-  if (open) return res.json(open);
-  const shift = await Shift.create({ id: await nextId('SHF', 4), username: req.user.username, name: req.user.name, clockIn: new Date().toISOString(), clockOut: null });
+  const now = new Date().toISOString();
+  const shiftId = await nextId('SHF', 4);
+  let result;
+  try {
+    result = await Shift.findOneAndUpdate(
+      { username: req.user.username, clockOut: null },
+      { $setOnInsert: { id: shiftId, username: req.user.username, name: req.user.name, clockIn: now, clockOut: null } },
+      { upsert: true, new: true, includeResultMetadata: true, setDefaultsOnInsert: true }
+    );
+  } catch (err) {
+    if (err && err.code === 11000) {
+      const existing = await Shift.findOne({ username: req.user.username, clockOut: null });
+      if (existing) return res.json(Object.assign(existing.toJSON ? existing.toJSON() : existing, { alreadyClockedIn: true }));
+    }
+    throw err;
+  }
+  const shift = result && result.value ? result.value : result;
+  const existed = Boolean(result && result.lastErrorObject && result.lastErrorObject.updatedExisting);
+  if (existed) {
+    return res.json(Object.assign(shift.toJSON ? shift.toJSON() : shift, { alreadyClockedIn: true }));
+  }
   await audit(req, 'shift.clock_in', 'shift', shift.id, { staffName: req.user.name });
   if (req.user.role === 'Staff') {
-    const timeStr = new Date(shift.clockIn).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const timeStr = new Date(shift.clockIn).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Manila' });
     await createActivityNotification({
       type: 'staff-clock-in',
       title: 'Staff Clocked In',
@@ -134,11 +193,14 @@ router.post('/shifts/clock-in', wrap(async (req, res) => {
   res.status(201).json(shift);
 }));
 router.post('/shifts/clock-out', wrap(async (req, res) => {
-  const shift = await Shift.findOneAndUpdate({ username: req.user.username, clockOut: null }, { $set: { clockOut: new Date().toISOString() } }, { new: true });
-  if (!shift) throw bad('You are not clocked in.');
-  await audit(req, 'shift.clock_out', 'shift', shift.id, { staffName: req.user.name });
+  const openShifts = await Shift.find({ username: req.user.username, clockOut: null }).sort({ clockIn: -1 });
+  if (!openShifts.length) throw bad('You are not clocked in.');
+  const clockOutTime = new Date().toISOString();
+  await Shift.updateMany({ username: req.user.username, clockOut: null }, { $set: { clockOut: clockOutTime } });
+  const shift = Object.assign(openShifts[0].toJSON ? openShifts[0].toJSON() : openShifts[0], { clockOut: clockOutTime });
+  await audit(req, 'shift.clock_out', 'shift', shift.id, { staffName: req.user.name, closedCount: openShifts.length });
   if (req.user.role === 'Staff') {
-    const timeStr = new Date(shift.clockOut).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const timeStr = new Date(shift.clockOut).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Manila' });
     await createActivityNotification({
       type: 'staff-clock-out',
       title: 'Staff Clocked Out',

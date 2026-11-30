@@ -22,7 +22,11 @@ Boot.ready(function () {
   /* The session only holds { name, username, role }; the editable profile lives on the user record.
      A demo "guest" sign-in (any name typed on the login page that isn't a real user) has no record. */
   function findUser() {
-    return Store.get('users', []).find(function (u) { return u.username === session.username; }) || null;
+    const me = Store.get('me', null);
+    if (me && ((session.id && me.id === session.id) || me.username === session.username)) return me;
+    return Store.get('users', []).find(function (u) {
+      return (session.id && u.id === session.id) || u.username === session.username;
+    }) || null;
   }
   let user = findUser();
   const isGuest = !user;
@@ -78,9 +82,14 @@ Boot.ready(function () {
 
   /* After a name/photo change, refresh the pieces of the shell that show them. */
   function refreshShell() {
-    renderSidebar('profile');
-    const topAvatar = document.querySelector('#accountTrigger .avatar');
-    if (topAvatar) topAvatar.innerHTML = accountAvatarHTML(getSession() || session);
+    if (typeof renderSidebar === 'function') renderSidebar('profile');
+    if (typeof renderTopbarActions === 'function') {
+      renderTopbarActions();
+      if (window.Notifications) Notifications.render();
+    } else {
+      const topAvatar = document.querySelector('#accountTrigger .avatar');
+      if (topAvatar) topAvatar.innerHTML = accountAvatarHTML(getSession() || session);
+    }
   }
 
   if (isGuest) {
@@ -194,24 +203,22 @@ Boot.ready(function () {
     const contact = formatPhMobile(fieldValue('contact'));
     try {
       user = await Api.put('/users/me/profile', { name: name, email: email, birthDate: fieldValue('birthDate'), contactNumber: contact });
-      Store.upsertItem('users', user);
-      if (Store.syncInBackground) Store.syncInBackground();
+      Store.set('me', user);
+      if (Array.isArray(Store.get('users', null))) Store.upsertItem('users', user);
+      const merged = Object.assign({}, getSession() || {}, user);
+      Api.setUser(merged);
+      Object.assign(session, merged);
     } catch (err) {
       if (/email/i.test(err.message)) { setFieldError('email', err.message); FIELDS.email.input.focus(); }
       else showToast(err.message, 'danger');
       return;
     }
 
-    // The signed-in session carries the display name, so keep it in step with the saved record.
-    if (name !== session.name) {
-      session.name = name;
-      Api.setUser(Object.assign({}, getSession(), { name: name }));
-    }
-
     saved = readSaved();
     fillForm(saved);          // shows the contact number in its tidy "+63 9XX XXX XXXX" form
     renderHeader();
     refreshShell();
+    if (Store.syncInBackground) Store.syncInBackground();
     showToast('Profile details saved.', 'ok');
   }
 
@@ -270,9 +277,15 @@ Boot.ready(function () {
     resizePhoto(file, async function (dataUrl) {
       try {
         user = await Api.put('/users/me/profile', { photo: dataUrl });   // stored on the user record in MongoDB
-        rememberSessionPhoto(dataUrl);
+        Store.set('me', user);
+        if (Array.isArray(Store.get('users', null))) Store.upsertItem('users', user);
+        const merged = Object.assign({}, getSession() || {}, user);
+        Api.setUser(merged);
+        Object.assign(session, merged);
+        rememberSessionPhoto(user.photo || dataUrl);
         renderHeader();
         refreshShell();
+        if (Store.syncInBackground) Store.syncInBackground();
         showToast('Profile photo updated.', 'ok');
       } catch (err) { showToast(err.message, 'danger'); }
     }, function () { showToast('Couldn\u2019t read that image. Try a different file.', 'danger'); });
@@ -282,6 +295,7 @@ Boot.ready(function () {
      5. Work Shift Status  (STAFF ONLY)
      ------------------------------------------------------------------ */
   let ticker = null;   // setInterval id while a shift is running
+  let shiftBusy = false;
 
   function row(label, valueHtml) {
     return '<div class="shift-row"><dt>' + label + '</dt><dd>' + valueHtml + '</dd></div>';
@@ -299,13 +313,14 @@ Boot.ready(function () {
     const on = !!rec;
 
     const pill = $('shiftPill');
+    if (!pill) return;
     pill.className = 'badge ' + (on ? 'badge-ok' : 'badge-neutral');
     pill.textContent = on ? 'IN / Shift Started' : 'OFF DUTY';
 
     const sw = $('shiftSwitch');
     sw.classList.toggle('is-on', on);
     sw.setAttribute('aria-checked', on ? 'true' : 'false');
-    sw.disabled = isGuest;
+    sw.disabled = isGuest || shiftBusy;
     $('shiftSideOn').classList.toggle('is-active', on);
     $('shiftSideOff').classList.toggle('is-active', !on);
 
@@ -342,17 +357,37 @@ Boot.ready(function () {
   function stopTicker() { if (ticker) { clearInterval(ticker); ticker = null; } }
 
   async function toggleShift() {
-    if (isGuest) return;
+    if (isGuest || shiftBusy) return;
+    const sw = $('shiftSwitch');
+    const currentlyOn = sw.classList.contains('is-on');
+    const wantClockIn = !currentlyOn;
+    shiftBusy = true;
+    sw.disabled = true;
     try {
-      if (Shifts.active(session.username)) {
-        const done = await Shifts.clockOut();          // stops the timer + marks the shift Completed
-        if (done) showToast('Clocked out. Shift completed \u2014 ' + Shifts.formatDuration(Shifts.durationMs(done)) + ' worked.', 'ok');
+      const activeNow = Shifts.active(session.username);
+      if (wantClockIn) {
+        if (activeNow) {
+          showToast('Already clocked in since ' + Shifts.formatTime(activeNow.clockIn) + '.', 'info');
+        } else {
+          const rec = await Shifts.clockIn();
+          showToast('Clocked in at ' + Shifts.formatTime(rec.clockIn) + '.', 'ok');
+          if (Store.syncInBackground) Store.syncInBackground();
+        }
       } else {
-        const rec = await Shifts.clockIn();
-        showToast('Clocked in at ' + Shifts.formatTime(rec.clockIn) + '.', 'ok');
+        if (!activeNow) {
+          showToast('You are already clocked out.', 'info');
+        } else {
+          const done = await Shifts.clockOut();          // stops the timer + marks the shift Completed
+          if (done) showToast('Clocked out. Shift completed \u2014 ' + Shifts.formatDuration(Shifts.durationMs(done)) + ' worked.', 'ok');
+          if (Store.syncInBackground) Store.syncInBackground();
+        }
       }
-    } catch (err) { showToast(err.message, 'danger'); }
-    renderShift();
+    } catch (err) {
+      showToast(err.message, 'danger');
+    } finally {
+      shiftBusy = false;
+      renderShift();
+    }
   }
 
   if (isStaff) {
@@ -361,6 +396,10 @@ Boot.ready(function () {
     renderShift();
     document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
     window.addEventListener('pagehide', stopTicker);
+    window.addEventListener('store:refreshed', function () {
+      if (document.body.classList.contains('shift-locked')) return;
+      if (!shiftBusy) renderShift();
+    });
   } else {
     $('shiftCard').remove();          // Admins don't clock in — the card isn't even in the page
   }

@@ -31,10 +31,16 @@ Boot.ready(function () {
       return;
     }
     const me = getSession();
+    const isSelfUser = function (u) {
+      if (!u || !me) return false;
+      if (u.id && me.id) return u.id === me.id;
+      return u.username === me.username;
+    };
     tbody.innerHTML = users.map(u => {
+      const self = isSelfUser(u);
       return '<tr>' +
         '<td><div class="cell-product">' + userAvatar(u) +
-        '<span style="font-weight:600;color:var(--ink);">' + Utils.escapeHtml(u.name) + (u.username === me.username ? ' <span class="hint" style="display:inline;">(you)</span>' : '') + '</span></div></td>' +
+        '<span style="font-weight:600;color:var(--ink);">' + Utils.escapeHtml(u.name) + (self ? ' <span class="hint" style="display:inline;">(you)</span>' : '') + '</span></div></td>' +
         '<td class="text-muted">' + Utils.escapeHtml(u.username) + '</td>' +
         '<td class="text-muted">' + Utils.escapeHtml(u.email) + '</td>' +
         '<td><span class="badge badge-neutral">' + u.role + '</span></td>' +
@@ -43,7 +49,7 @@ Boot.ready(function () {
         '<td><div class="row-actions">' +
           '<button class="icon-btn" title="Edit" data-mobile-label="Edit" data-edit="' + u.id + '">' + icon('edit') + '</button>' +
           (u.role === 'Staff' ? '<button class="icon-btn" title="Shift history" aria-label="Shift history for ' + Utils.escapeHtml(u.name) + '" data-mobile-label="Shifts" data-shifts="' + u.id + '">' + icon('clock') + '</button>' : '') +
-          (u.username !== me.username ? '<button class="icon-btn" title="Delete account" aria-label="Delete ' + Utils.escapeHtml(u.name) + '" data-mobile-label="Delete" data-delete="' + u.id + '" style="color:var(--danger);"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>' : '') +
+          (!self ? '<button class="icon-btn" title="Delete account" aria-label="Delete ' + Utils.escapeHtml(u.name) + '" data-mobile-label="Delete" data-delete="' + u.id + '" style="color:var(--danger);"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>' : '') +
         '</div></td>' +
       '</tr>';
     }).join('');
@@ -52,6 +58,11 @@ Boot.ready(function () {
   function openUserModal(mode, userId) {
     editingUserId = mode === 'edit' ? userId : null;
     document.getElementById('userForm').reset();
+    document.querySelectorAll('#userForm .field.has-error').forEach(function (f) {
+      f.classList.remove('has-error');
+      const m = f.querySelector('.field-error-msg');
+      if (m) m.remove();
+    });
     document.getElementById('userModalTitle').textContent = mode === 'edit' ? 'Edit User' : 'Add User';
     const passwordInput = document.getElementById('uPassword');
     const confirmInput = document.getElementById('uConfirmPassword');
@@ -166,12 +177,38 @@ Boot.ready(function () {
     };
     if (!passwordResult.skipPassword) payload.password = passwordResult.password;
 
+    const me = getSession();
+    const origUser = editingUserId ? Store.get('users', []).find(function (x) { return x.id === editingUserId; }) : null;
+    const isSelf = !!(editingUserId && me && (
+      (me.id && editingUserId === me.id) ||
+      (origUser && origUser.username === me.username)
+    ));
+
     await Utils.withBusy(document.getElementById('saveUserBtn') || document.querySelector('#userModalOverlay .btn-primary'), async function () {
       try {
         let saved;
-        if (editingUserId) { saved = await Api.put('/users/' + encodeURIComponent(editingUserId), payload); showToast('Updated ' + payload.name + '.', 'ok'); }
-        else { saved = await Api.post('/users', payload); showToast('Added ' + payload.name + ' as ' + payload.role + '.', 'ok'); }
+        if (editingUserId) { saved = await Api.put('/users/' + encodeURIComponent(editingUserId), payload); }
+        else { saved = await Api.post('/users', payload); }
         Store.upsertItem('users', saved);
+        if (isSelf && !passwordResult.skipPassword) {
+          closeModal('userModalOverlay');
+          showToast('Password changed \u2014 please sign in again', 'ok');
+          if (typeof clearSession === 'function') clearSession();
+          else Api.clear();
+          setTimeout(function () { window.location.href = 'login.html?reason=password-changed'; }, 900);
+          return;
+        }
+        if (isSelf) {
+          const merged = Object.assign({}, getSession() || {}, saved);
+          Api.setUser(merged);
+          if (Store.set) Store.set('me', merged);
+          if (typeof renderSidebar === 'function') renderSidebar('users');
+          if (typeof renderTopbarActions === 'function') {
+            renderTopbarActions();
+            if (window.Notifications) Notifications.render();
+          }
+        }
+        showToast(editingUserId ? ('Updated ' + (saved.name || payload.name) + '.') : ('Added ' + (saved.name || payload.name) + ' as ' + payload.role + '.'), 'ok');
         closeModal('userModalOverlay');
         renderTable();
         if (Store.syncInBackground) Store.syncInBackground();
@@ -260,6 +297,9 @@ Boot.ready(function () {
     document.querySelectorAll('.modal-overlay').forEach(function (overlay) {
       overlay.addEventListener('click', function (e) { if (e.target === overlay) closeModal(overlay.id); });
     });
-    window.addEventListener('store:refreshed', renderTable);
+    window.addEventListener('store:refreshed', function () {
+      if (document.body.classList.contains('shift-locked')) return;
+      renderTable();
+    });
   });
 });

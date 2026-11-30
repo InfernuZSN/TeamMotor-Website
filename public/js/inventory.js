@@ -67,21 +67,25 @@ Boot.ready(function () {
   }
 
   function populateStaticSelects() {
+    if (!document.getElementById('filterCategory')) return;
     const categories = Store.get('categories', []);
     const suppliers = Store.get('suppliers', []);
 
-    const allCatOptions = categories.map(c => '<option value="' + c.id + '">' + Utils.escapeHtml(c.name) + '</option>').join('');
-    const activeCatOptions = categories.filter(c => c.status !== 'Inactive').map(c => '<option value="' + c.id + '">' + Utils.escapeHtml(c.name) + '</option>').join('');
+    const allCatOptions = categories.map(c => '<option value="' + Utils.escapeHtml(c.id) + '">' + Utils.escapeHtml(c.name) + '</option>').join('');
+    const activeCatOptions = categories.filter(c => c.status !== 'Inactive').map(c => '<option value="' + Utils.escapeHtml(c.id) + '">' + Utils.escapeHtml(c.name) + '</option>').join('');
     const prevCat = document.getElementById('filterCategory').value;
     document.getElementById('filterCategory').innerHTML = '<option value="">All Categories</option>' + allCatOptions;
     document.getElementById('filterCategory').value = prevCat;
-    document.getElementById('pCategory').innerHTML = activeCatOptions;
+    const pCatEl = document.getElementById('pCategory');
+    if (pCatEl) pCatEl.innerHTML = activeCatOptions;
 
-    const allSupOptions = suppliers.map(s => '<option value="' + s.id + '">' + Utils.escapeHtml(s.name) + '</option>').join('');
-    const activeSupOptions = suppliers.filter(s => s.status !== 'Inactive').map(s => '<option value="' + s.id + '">' + Utils.escapeHtml(s.name) + '</option>').join('');
+    const allSupOptions = suppliers.map(s => '<option value="' + Utils.escapeHtml(s.id) + '">' + Utils.escapeHtml(s.name) + '</option>').join('');
+    const activeSupOptions = suppliers.filter(s => s.status !== 'Inactive').map(s => '<option value="' + Utils.escapeHtml(s.id) + '">' + Utils.escapeHtml(s.name) + '</option>').join('');
     const prevSup = document.getElementById('filterSupplier').value;
-    document.getElementById('pSupplier').innerHTML = activeSupOptions;
-    document.getElementById('sSupplier').innerHTML = activeSupOptions;
+    const pSupEl = document.getElementById('pSupplier');
+    const sSupEl = document.getElementById('sSupplier');
+    if (pSupEl) pSupEl.innerHTML = activeSupOptions;
+    if (sSupEl) sSupEl.innerHTML = activeSupOptions;
     document.getElementById('filterSupplier').innerHTML = '<option value="">All Suppliers</option>' + allSupOptions;
     document.getElementById('filterSupplier').value = prevSup;
 
@@ -162,7 +166,7 @@ Boot.ready(function () {
       if (!!p.archived !== showArchived) return false;
       if (q && p.name.toLowerCase().indexOf(q) === -1 && p.id.toLowerCase().indexOf(q) === -1 && (p.brand || '').toLowerCase().indexOf(q) === -1 && (p.sku || '').toLowerCase().indexOf(q) === -1) return false;
       if (cat && p.category !== cat) return false;
-      if (status === 'Expiring Soon' || status === 'Expired') { if (Utils.expiryStatus(p, expiryMonths()) !== status) return false; }
+      if (status === 'Expiring Soon' || status === 'Expired') { if (p.stock <= 0 || Utils.expiryStatus(p, expiryMonths()) !== status) return false; }
       else if (status && Utils.getStockStatus(p.stock, p.reorderLevel) !== status) return false;
       if (prodBrand && p.brand !== prodBrand) return false;
       if (supplier && p.supplier !== supplier) return false;
@@ -200,11 +204,12 @@ Boot.ready(function () {
 
   function renderProductsTable() {
     hideThumbPopover();
+    const tbody = document.getElementById('productsTbody');
+    if (!tbody) return;
     const categories = Store.get('categories', []);
     const suppliers = Store.get('suppliers', []);
     const all = getFilteredProducts();
     const rows = pgProducts.slice(all, filterSig(['invSearch', 'filterCategory', 'filterStatus', 'filterBrand', 'filterModel', 'filterProductBrand', 'filterSupplier', 'sortBy']) + '|' + showArchived);
-    const tbody = document.getElementById('productsTbody');
     if (!rows.length) {
       tbody.innerHTML = '<tr><td colspan="' + visibleColSpan(tbody, 10) + '"><div class="empty-state">' + icon('search') + '<h3>' + (showArchived ? 'No archived products' : 'No products match your filters') + '</h3><p>' + (showArchived ? 'Nothing has been archived yet.' : 'Try a different search or clear filters.') + '</p></div></td></tr>';
       return;
@@ -214,28 +219,30 @@ Boot.ready(function () {
       const sup = suppliers.find(s => s.id === p.supplier);
       const status = Utils.getStockStatus(p.stock, p.reorderLevel);
       const archivedRow = p.archived ? ' style="opacity:.6;"' : '';
+      const escId = Utils.escapeHtml(p.id);
+      const escCat = Utils.escapeHtml(p.category);
       return '<tr' + archivedRow + '>' +
         '<td class="mobile-cell-primary" data-label="Product"><div class="cell-product">' +
-          '<div class="cell-thumb thumb-' + p.category + '" data-prod-thumb-id="' + Utils.escapeHtml(p.id) + '" role="button" tabindex="0" aria-label="Preview ' + Utils.escapeHtml(p.name) + '">' +
+          '<div class="cell-thumb thumb-' + escCat + '" data-prod-thumb-id="' + escId + '" role="button" tabindex="0" aria-label="Preview ' + Utils.escapeHtml(p.name) + '">' +
             '<svg viewBox="0 0 24 24" style="width:18px;height:18px;stroke-width:1.8;fill:none;">' + Utils.categoryIcon(p.category) + '</svg></div>' +
-          '<div><div class="name" title="' + Utils.escapeHtml(p.name) + '">' + Utils.escapeHtml(p.name) + (p.archived ? ' <span class="badge badge-neutral">Archived</span>' : '') + '</div><div class="sub">' + p.id + '</div></div></div></td>' +
+          '<div><div class="name" title="' + Utils.escapeHtml(p.name) + '">' + Utils.escapeHtml(p.name) + (p.archived ? ' <span class="badge badge-neutral">Archived</span>' : '') + '</div><div class="sub">' + escId + '</div></div></div></td>' +
         '<td data-label="Brand"><span class="cell-trunc" title="' + Utils.escapeHtml(p.brand || '') + '">' + Utils.escapeHtml(p.brand || '\u2014') + '</span></td>' +
         '<td data-label="Category"><span class="cell-trunc" title="' + Utils.escapeHtml(cat ? cat.name : p.category) + '">' + Utils.escapeHtml(cat ? cat.name : p.category) + '</span></td>' +
         '<td class="mobile-cell-wide" data-label="Compatibility"><span class="cell-clamp" title="' + Utils.escapeHtml((p.compatibility || []).join(', ')) + '">' + Utils.escapeHtml(compatSummary(p.compatibility || [])) + '</span></td>' +
         '<td class="mobile-cell-wide" data-label="Supplier"><span class="cell-clamp" title="' + Utils.escapeHtml(sup ? sup.name : '') + '">' + (sup ? Utils.escapeHtml(sup.name) : '\u2014') + '</span></td>' +
         '<td class="text-right mono-num" data-label="Price">' + Utils.formatMoneyHtml(p.sellingPrice) + '</td>' +
         '<td class="text-right mono-num" data-label="Stock">' + p.stock + '</td>' +
-        '<td class="col-status" data-label="Status"><span class="badge ' + Utils.statusClass(status) + '">' + status + '</span> ' + Utils.expiryBadge(p, expiryMonths()) + '</td>' +
+        '<td class="col-status" data-label="Status"><span class="badge ' + Utils.statusClass(status) + '">' + status + '</span> ' + (p.stock > 0 ? Utils.expiryBadge(p, expiryMonths()) : '') + '</td>' +
         '<td class="col-actions mobile-cell-actions text-left" data-label="Actions"><div class="flex actions-flex">' +
-          '<button class="icon-btn" title="View" data-mobile-label="View" data-view="' + p.id + '">' + icon('eye') + '</button>' +
-          (isAdmin ? '<button class="icon-btn" title="Edit" data-mobile-label="Edit" data-edit="' + p.id + '">' + icon('edit') + '</button>' : '') +
+          '<button class="icon-btn" title="View" data-mobile-label="View" data-view="' + escId + '">' + icon('eye') + '</button>' +
+          (isAdmin ? '<button class="icon-btn" title="Edit" data-mobile-label="Edit" data-edit="' + escId + '">' + icon('edit') + '</button>' : '') +
           (p.archived
-            ? (isAdmin ? '<button class="icon-btn" title="Unarchive" data-mobile-label="Unarchive" data-unarchive="' + p.id + '">' + icon('refresh') + '</button>' : '')
-            : '<button class="icon-btn" title="Stock In" data-mobile-label="Stock In" data-stockin="' + p.id + '">' + icon('stockIn') + '</button>' +
-              '<button class="icon-btn" title="Stock Out" data-mobile-label="Stock Out" data-stockout="' + p.id + '">' + icon('stockOut') + '</button>' +
-              (isAdmin ? '<button class="icon-btn" title="Adjust stock (set counted quantity)" data-mobile-label="Adjust" data-adjust="' + p.id + '">' + icon('checkCircle') + '</button>' +
-              '<button class="icon-btn" title="Archive" data-mobile-label="Archive" data-archive="' + p.id + '">' + icon('archive') + '</button>' : '')) +
-          (isAdmin ? '<button class="icon-btn" title="Delete product" data-mobile-label="Delete" data-delete-prod="' + p.id + '" style="color:var(--danger);">' + icon('trash') + '</button>' : '') +
+            ? (isAdmin ? '<button class="icon-btn" title="Unarchive" data-mobile-label="Unarchive" data-unarchive="' + escId + '">' + icon('refresh') + '</button>' : '')
+            : '<button class="icon-btn" title="Stock In" data-mobile-label="Stock In" data-stockin="' + escId + '">' + icon('stockIn') + '</button>' +
+              '<button class="icon-btn" title="Stock Out" data-mobile-label="Stock Out" data-stockout="' + escId + '">' + icon('stockOut') + '</button>' +
+              (isAdmin ? '<button class="icon-btn" title="Adjust stock (set counted quantity)" data-mobile-label="Adjust" data-adjust="' + escId + '">' + icon('checkCircle') + '</button>' +
+              '<button class="icon-btn" title="Archive" data-mobile-label="Archive" data-archive="' + escId + '">' + icon('archive') + '</button>' : '')) +
+          (isAdmin ? '<button class="icon-btn" title="Delete product" data-mobile-label="Delete" data-delete-prod="' + escId + '" style="color:var(--danger);">' + icon('trash') + '</button>' : '') +
         '</div></td>' +
       '</tr>';
     }).join('');
@@ -336,6 +343,8 @@ Boot.ready(function () {
   }
 
   function renderHistoryTable() {
+    const tbody = document.getElementById('historyTbody');
+    if (!tbody) return;
     const q = document.getElementById('histSearch').value.trim().toLowerCase();
     const type = document.getElementById('filterHistType').value;
     const reasonFilter = document.getElementById('filterHistReason').value;
@@ -348,7 +357,6 @@ Boot.ready(function () {
       return true;
     });
     const rows = pgHistory.slice(filtered, filterSig(['histSearch', 'filterHistType', 'filterHistReason']));
-    const tbody = document.getElementById('historyTbody');
     if (!rows.length) {
       tbody.innerHTML = '<tr><td colspan="' + visibleColSpan(tbody, 9) + '"><div class="empty-state">' + icon('history') + '<h3>No history yet</h3></div></td></tr>';
       return;
@@ -392,7 +400,7 @@ Boot.ready(function () {
     const subtextEl = document.getElementById('imageDropSubtext');
     if (pendingThumbnail || pendingImage || saved) {
       const previewSrc = pendingThumbnail || pendingImage || saved;
-      document.getElementById('imagePreview').innerHTML = '<img src="' + previewSrc + '" alt="">';
+      document.getElementById('imagePreview').innerHTML = '<img src="' + Utils.escapeHtml(previewSrc) + '" alt="">';
       if (pendingImage || pendingThumbnail) {
         const fileName = (document.getElementById('pImageFile').files && document.getElementById('pImageFile').files[0])
           ? document.getElementById('pImageFile').files[0].name
@@ -647,19 +655,21 @@ Boot.ready(function () {
     openModal('productModalOverlay');
   }
 
+  function setProductIdError(text) {
+    const pIdEl = document.getElementById('pId');
+    const field = pIdEl && pIdEl.closest('.field');
+    if (!field) return;
+    field.classList.add('has-error');
+    let msg = field.querySelector('.field-error-msg');
+    if (!msg) { msg = document.createElement('div'); msg.className = 'field-error-msg'; field.appendChild(msg); }
+    msg.innerHTML = icon('alertTriangle') + '<span>' + Utils.escapeHtml(text) + '</span>';
+  }
+
   function checkProductIdField(showToastOnDup) {
     const pIdEl = document.getElementById('pId');
     if (editingProductId || !pIdEl || pIdEl.disabled) return true;
     const customId = pIdEl.value.trim().toUpperCase();
     const field = pIdEl.closest('.field');
-    const setErr = function (text) {
-      if (field) {
-        field.classList.add('has-error');
-        let msg = field.querySelector('.field-error-msg');
-        if (!msg) { msg = document.createElement('div'); msg.className = 'field-error-msg'; field.appendChild(msg); }
-        msg.innerHTML = icon('alertTriangle') + '<span>' + Utils.escapeHtml(text) + '</span>';
-      }
-    };
     const clearErr = function () {
       if (field) {
         field.classList.remove('has-error');
@@ -672,13 +682,13 @@ Boot.ready(function () {
       return true;
     }
     if (!/^[A-Za-z0-9\-_]+$/.test(customId)) {
-      setErr('Product ID may only contain letters, numbers, dashes (-), and underscores (_). No spaces or special characters.');
+      setProductIdError('Product ID may only contain letters, numbers, dashes (-), and underscores (_). No spaces or special characters.');
       return false;
     }
     const existingProd = Store.get('products', []).find(function (p) { return String(p.id).toUpperCase() === customId; });
     if (existingProd) {
       const dupMsg = "Product ID '" + customId + "' is already in use. Please use a unique ID or update existing stock.";
-      setErr(dupMsg);
+      setProductIdError(dupMsg);
       if (showToastOnDup) showToast(dupMsg, 'danger');
       return false;
     }
@@ -745,7 +755,7 @@ Boot.ready(function () {
       rubber: false,
       compatibility: compatibility,
       compatYears: document.getElementById('pCompatYears').value.trim() || 'All Years',
-      image: imageRemoved ? categoryId : (pendingImage || (editingProductId ? Utils.productImage(Store.get('products', []).find(p => p.id === editingProductId)) : '') || categoryId),
+      image: imageRemoved ? '' : (pendingImage || (editingProductId ? Utils.productImage(Store.get('products', []).find(p => p.id === editingProductId)) : '') || ''),
       thumbnail: imageRemoved ? '' : (pendingThumbnail || (editingProductId ? Utils.productThumbnail(Store.get('products', []).find(p => p.id === editingProductId)) : '') || '')
     };
     if (editingProductId) {
@@ -777,7 +787,13 @@ Boot.ready(function () {
         }
         closeModal('productModalOverlay');
         afterChange('products');
-      } catch (err) { showToast(err.message, 'danger'); }
+      } catch (err) {
+        if (!editingProductId && err && err.status === 409) {
+          setProductIdError(err.message);
+          if (pIdEl) pIdEl.focus();
+        }
+        showToast(err.message, 'danger');
+      }
     });
   }
 
@@ -880,18 +896,20 @@ Boot.ready(function () {
     const sup = suppliers.find(s => s.id === p.supplier);
     const status = Utils.getStockStatus(p.stock, p.reorderLevel);
     const compat = p.compatibility.includes(UNIVERSAL_FIT) ? 'Universal (All Models)' : p.compatibility.join(', ');
+    const expBadge = p.stock > 0 ? Utils.expiryBadge(p, expiryMonths()) : '';
+    const imgSrc = Utils.productImage(p);
 
     document.getElementById('viewModalHead').innerHTML =
       '<div class="vp-head">' +
         '<div class="vp-media">' +
-          (Utils.productImage(p)
-            ? '<img src="' + Utils.productImage(p) + '" alt="' + Utils.escapeHtml(p.name) + '">'
-            : '<div class="cell-thumb thumb-' + p.category + '">' +
+          (imgSrc
+            ? '<img src="' + Utils.escapeHtml(imgSrc) + '" alt="' + Utils.escapeHtml(p.name) + '">'
+            : '<div class="cell-thumb thumb-' + Utils.escapeHtml(p.category) + '">' +
               '<svg viewBox="0 0 24 24">' + Utils.categoryIcon(p.category) + '</svg></div>') +
         '</div>' +
         '<div class="vp-head-info"><h2>' + Utils.escapeHtml(p.name) + '</h2>' +
         '<div class="flex gap-8" style="flex-wrap:wrap;"><span class="badge ' + Utils.statusClass(status) + '">' + status + '</span>' +
-        (Utils.expiryBadge(p, expiryMonths()) ? ' ' + Utils.expiryBadge(p, expiryMonths()) : '') +
+        (expBadge ? ' ' + expBadge : '') +
         (p.archived ? '<span class="badge badge-neutral">Archived</span>' : '') + '</div></div>' +
       '</div>';
 
@@ -905,7 +923,7 @@ Boot.ready(function () {
         viewField('SKU', Utils.escapeHtml(skuDisplay)) +
         viewField('Brand', Utils.escapeHtml(p.brand || '\u2014')) +
         viewField('Category', Utils.escapeHtml(cat ? cat.name : p.category || '\u2014')) +
-        viewField('Compatibility', compat) +
+        viewField('Compatibility', Utils.escapeHtml(compat)) +
         viewField('Model Year', Utils.escapeHtml(p.compatYears || 'All Years')) +
         viewField('Warranty', Utils.escapeHtml(warrantyLabel(p))) +
         (p.category === 'motorcycles' ? viewField('Engine Type', Utils.escapeHtml(p.engineType || '\u2014')) : '') +
@@ -1006,6 +1024,10 @@ Boot.ready(function () {
     document.getElementById('sProduct').value = sp ? sp.id : '';
     document.getElementById('sProductLabel').textContent = sp ? sp.name + ' (' + sp.id + ')' : '\u2014';
     document.getElementById('sDate').value = Analytics.dateKey(Utils.demoNow().toISOString());
+    const sSupEl = document.getElementById('sSupplier');
+    if (type === 'in' && sp && sp.supplier && sSupEl && Array.from(sSupEl.options).some(function (o) { return o.value === sp.supplier; })) {
+      sSupEl.value = sp.supplier;
+    }
     updateStockHint();
     openModal('stockModalOverlay');
   }
@@ -1200,20 +1222,21 @@ Boot.ready(function () {
       const isInactive = c.status === 'Inactive';
       const isProtected = c.id === PROTECTED_CATEGORY_ID;
       const lockAttrs = isProtected ? ' disabled style="opacity:.4;cursor:not-allowed;" title="Protected default category"' : '';
+      const escCatId = Utils.escapeHtml(c.id);
       return '<div class="manage-filter-row">' +
         '<div class="manage-filter-info"><div style="font-weight:600;color:var(--ink);font-size:.88rem;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
           Utils.escapeHtml(c.name) +
           '<span class="badge ' + (isInactive ? 'badge-danger' : 'badge-ok') + '" style="font-size:0.7rem;padding:2px 6px;">' + (isInactive ? 'Inactive' : 'Active') + '</span>' +
           (isProtected ? '<span class="badge badge-neutral" style="font-size:0.7rem;padding:2px 6px;">Protected</span>' : '') +
         '</div>' +
-        '<div class="hint" style="margin:2px 0 0;">Prefix: ' + c.prefix + ' &bull; ' + count + ' product' + (count === 1 ? '' : 's') + '</div></div>' +
+        '<div class="hint" style="margin:2px 0 0;">Prefix: ' + Utils.escapeHtml(c.prefix) + ' &bull; ' + count + ' product' + (count === 1 ? '' : 's') + '</div></div>' +
         '<div class="manage-filter-actions">' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-toggle-category="' + c.id + '"' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-toggle-category="' + escCatId + '"' +
             (isProtected ? lockAttrs : ' title="' + (isInactive ? 'Activate' : 'Deactivate') + ' category"') + '>' +
             (isInactive ? 'Activate' : 'Deactivate') + '</button>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-edit-category="' + c.id + '"' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-edit-category="' + escCatId + '"' +
             (isProtected ? lockAttrs : ' title="Edit category name"') + '>Rename</button>' +
-          '<button type="button" class="icon-btn" data-delete-category="' + c.id + '" aria-label="Delete category ' + Utils.escapeHtml(c.name) + '"' +
+          '<button type="button" class="icon-btn" data-delete-category="' + escCatId + '" aria-label="Delete category ' + Utils.escapeHtml(c.name) + '"' +
             (isProtected ? lockAttrs : (inUse ? ' title="In use \u2014 move its products to another category first" style="opacity:.45;"' : ' title="Delete category"')) + '>' +
             '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>' +
         '</div>' +
@@ -1274,10 +1297,12 @@ Boot.ready(function () {
     });
   }
   function derivePrefix(name, existingPrefixes) {
-    const base = (name.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3)) || 'GEN';
-    let candidate = base, n = 1;
-    while (existingPrefixes.indexOf(candidate) !== -1) { n++; candidate = base.slice(0, 2) + n; }
-    return candidate;
+    const taken = existingPrefixes || [];
+    let prefix = String(name || '').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase().padEnd(3, 'X');
+    for (let i = 0; taken.indexOf(prefix) !== -1 && i < 26; i++) {
+      prefix = prefix.slice(0, 2) + String.fromCharCode(65 + i);
+    }
+    return taken.indexOf(prefix) !== -1 ? '\u2014' : prefix;
   }
 
   /* ---------- Brand management (Manage Filters → Manage Brands) ---------- */
@@ -1293,14 +1318,15 @@ Boot.ready(function () {
     brandListEl.innerHTML = brands.map(b => {
       const count = products.filter(p => p.brand === b.name && !p.archived).length;
       const inUse = products.some(p => p.brand === b.name);
+      const escBrandId = Utils.escapeHtml(b.id);
       return '<div class="manage-filter-row">' +
         '<div class="manage-filter-info"><div style="font-weight:600;color:var(--ink);font-size:.88rem;display:flex;align-items:center;gap:6px;word-break:break-word;">' +
           Utils.escapeHtml(b.name) +
         '</div>' +
         '<div class="hint" style="margin:2px 0 0;">' + count + ' product' + (count === 1 ? '' : 's') + '</div></div>' +
         '<div class="manage-filter-actions">' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-edit-brand="' + b.id + '" title="Rename brand">Rename</button>' +
-          '<button type="button" class="icon-btn" data-delete-brand="' + b.id + '" aria-label="Delete brand ' + Utils.escapeHtml(b.name) + '"' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-edit-brand="' + escBrandId + '" title="Rename brand">Rename</button>' +
+          '<button type="button" class="icon-btn" data-delete-brand="' + escBrandId + '" aria-label="Delete brand ' + Utils.escapeHtml(b.name) + '"' +
             (inUse ? ' title="In use \u2014 change the brand on its products first" style="opacity:.45;"' : ' title="Delete brand"') + '>' +
             '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>' +
         '</div>' +
@@ -1317,12 +1343,13 @@ Boot.ready(function () {
     if (!trimmed) { showToast('Brand name cannot be empty.', 'danger'); return; }
     try {
       const updated = await Api.put('/brands/' + encodeURIComponent(brandId), { name: trimmed });
+      const finalName = (updated && updated.name) || trimmed;
       Store.upsertItem('brands', updated);
       Store.set('products', Store.get('products', []).map(function (p) {
-        return p.brand === brand.name ? Object.assign({}, p, { brand: trimmed }) : p;
+        return p.brand === brand.name ? Object.assign({}, p, { brand: finalName }) : p;
       }));
       afterChange('filters');
-      showToast('Renamed brand to "' + trimmed + '".', 'ok');
+      showToast('Renamed brand to "' + finalName + '".', 'ok');
     } catch (err) { showToast(err.message, 'danger'); }
   }
 
@@ -1358,13 +1385,14 @@ Boot.ready(function () {
       const models = Array.isArray(mb.models) ? mb.models : [];
       const brandEntries = models.map(m => mb.name + ' ' + m);
       const brandUsedCount = products.filter(p => (p.compatibility || []).some(c => brandEntries.includes(c))).length;
+      const escMbId = Utils.escapeHtml(mb.id);
       const modelChips = models.length
         ? models.map(m => {
             const combo = mb.name + ' ' + m;
             const mUsed = products.some(p => (p.compatibility || []).includes(combo));
             return '<span class="chip" style="display:inline-flex;align-items:center;gap:6px;padding:3px 10px;font-size:.8rem;">' +
               Utils.escapeHtml(m) +
-              '<button type="button" data-delete-moto-model="' + Utils.escapeHtml(m) + '" data-moto-id="' + mb.id + '" ' +
+              '<button type="button" data-delete-moto-model="' + Utils.escapeHtml(m) + '" data-moto-id="' + escMbId + '" ' +
                 'style="background:none;border:none;cursor:pointer;padding:0;line-height:1;font-size:.95rem;color:var(--steel);' + (mUsed ? 'opacity:.4;' : '') + '" ' +
                 'title="' + (mUsed ? 'In use by a product \u2014 remove from product first' : 'Remove model ' + Utils.escapeHtml(m)) + '">&times;</button>' +
             '</span>';
@@ -1376,14 +1404,14 @@ Boot.ready(function () {
             '<div style="font-weight:600;color:var(--ink);font-size:.9rem;word-break:break-word;">' + Utils.escapeHtml(mb.name) + '</div>' +
             '<div class="hint" style="margin:2px 0 0;">' + models.length + ' model' + (models.length === 1 ? '' : 's') + ' &bull; ' + brandUsedCount + ' product' + (brandUsedCount === 1 ? '' : 's') + ' linked</div>' +
           '</div>' +
-          '<button type="button" class="icon-btn" data-delete-moto-brand="' + mb.id + '" aria-label="Delete motorcycle brand ' + Utils.escapeHtml(mb.name) + '"' +
+          '<button type="button" class="icon-btn" data-delete-moto-brand="' + escMbId + '" aria-label="Delete motorcycle brand ' + Utils.escapeHtml(mb.name) + '"' +
             (brandUsedCount ? ' title="In use \u2014 remove its models from products first" style="opacity:.45;"' : ' title="Delete motorcycle brand"') + '>' +
             '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>' +
         '</div>' +
         '<div class="chip-row" style="margin-bottom:8px;flex-wrap:wrap;">' + modelChips + '</div>' +
         '<div class="flex gap-8" style="flex-wrap:wrap;">' +
-          '<input type="text" data-new-model-input="' + mb.id + '" maxlength="30" placeholder="Add model for ' + Utils.escapeHtml(mb.name) + ' (e.g. NMAX, Click 160)..." style="flex:1 1 10rem;min-width:0;padding:6px 10px;font-size:.82rem;">' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-add-moto-model="' + mb.id + '" style="white-space:nowrap;">+ Add Model</button>' +
+          '<input type="text" data-new-model-input="' + escMbId + '" maxlength="30" placeholder="Add model for ' + Utils.escapeHtml(mb.name) + ' (e.g. NMAX, Click 160)..." style="flex:1 1 10rem;min-width:0;padding:6px 10px;font-size:.82rem;">' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-add-moto-model="' + escMbId + '" style="white-space:nowrap;">+ Add Model</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -1463,17 +1491,18 @@ Boot.ready(function () {
     tbody.innerHTML = pageRows.map(s => {
       const count = productsSuppliedBy(s.id).length;
       const contact = [s.contactPerson, s.contactNumber].filter(Boolean).join(' \u00B7 ');
+      const escSupId = Utils.escapeHtml(s.id);
       return '<tr>' +
         '<td><div class="cell-trunc" style="font-weight:600;color:var(--ink);" title="' + Utils.escapeHtml(s.name) + '">' + Utils.escapeHtml(s.name) + '</div>' +
           '<div class="cell-trunc text-muted" style="font-size:.78rem;" title="' + Utils.escapeHtml(contact) + '">' + Utils.escapeHtml(contact) + '</div></td>' +
         '<td><span class="cell-trunc" title="' + Utils.escapeHtml(s.email || '') + '">' + Utils.escapeHtml(s.email || '\u2014') + '</span></td>' +
         '<td>' + count + ' product' + (count === 1 ? '' : 's') + '</td>' +
         '<td class="text-muted">' + (s.lastDelivery ? Utils.formatDate(s.lastDelivery) : '\u2014') + '</td>' +
-        '<td><span class="badge ' + (s.status === 'Active' ? 'badge-ok' : 'badge-neutral') + '">' + s.status + '</span></td>' +
+        '<td><span class="badge ' + (s.status === 'Active' ? 'badge-ok' : 'badge-neutral') + '">' + Utils.escapeHtml(s.status) + '</span></td>' +
         '<td><div class="flex gap-8">' +
-          '<button class="icon-btn" title="View" data-sup-view="' + s.id + '">' + icon('eye') + '</button>' +
-          (isAdmin ? '<button class="icon-btn" title="Edit" data-sup-edit="' + s.id + '">' + icon('edit') + '</button>' : '') +
-          (isAdmin ? '<button type="button" class="icon-btn" data-sup-delete="' + s.id + '" aria-label="Delete supplier ' + Utils.escapeHtml(s.name) + '"' +
+          '<button class="icon-btn" title="View" data-sup-view="' + escSupId + '">' + icon('eye') + '</button>' +
+          (isAdmin ? '<button class="icon-btn" title="Edit" data-sup-edit="' + escSupId + '">' + icon('edit') + '</button>' : '') +
+          (isAdmin ? '<button type="button" class="icon-btn" data-sup-delete="' + escSupId + '" aria-label="Delete supplier ' + Utils.escapeHtml(s.name) + '"' +
             (count ? ' title="In use \u2014 change the supplier on its products first" style="opacity:.45;"' : ' title="Delete supplier"') + '>' +
             '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>' : '') +
         '</div></td></tr>';
@@ -1499,6 +1528,11 @@ Boot.ready(function () {
   function openSupplierModal(mode, supplierId) {
     editingSupplierId = mode === 'edit' ? supplierId : null;
     document.getElementById('supplierForm').reset();
+    document.querySelectorAll('#supplierForm .field.has-error').forEach(function (f) {
+      f.classList.remove('has-error');
+      const m = f.querySelector('.field-error-msg');
+      if (m) m.remove();
+    });
     document.getElementById('supplierModalTitle').textContent = mode === 'edit' ? 'Edit Supplier' : 'Add Supplier';
     if (mode === 'edit') {
       const s = Store.get('suppliers', []).find(x => x.id === supplierId);
@@ -1543,7 +1577,7 @@ Boot.ready(function () {
       .sort((a, b) => new Date(b.date) - new Date(a.date));
     document.getElementById('supplierViewBody').innerHTML =
       '<h2 style="margin-bottom:2px;">' + Utils.escapeHtml(s.name) + '</h2>' +
-      '<span class="badge ' + (s.status === 'Active' ? 'badge-ok' : 'badge-neutral') + '">' + s.status + '</span>' +
+      '<span class="badge ' + (s.status === 'Active' ? 'badge-ok' : 'badge-neutral') + '">' + Utils.escapeHtml(s.status) + '</span>' +
       '<div class="form-grid" style="margin-top:16px;">' +
         viewField('Contact Person', Utils.escapeHtml(s.contactPerson)) +
         viewField('Contact Number', Utils.escapeHtml(s.contactNumber)) +
@@ -1552,7 +1586,7 @@ Boot.ready(function () {
       '</div>' +
       '<h3 style="margin-top:22px;font-size:.92rem;">Products Supplied (' + products.length + ')</h3>' +
       (products.length
-        ? '<ul style="margin-top:8px;">' + products.map(p => '<li style="padding:7px 0;border-bottom:1px solid var(--border);font-size:.85rem;">' + Utils.escapeHtml(p.name) + ' <span class="text-muted">(' + p.id + ')</span></li>').join('') + '</ul>'
+        ? '<ul style="margin-top:8px;">' + products.map(p => '<li style="padding:7px 0;border-bottom:1px solid var(--border);font-size:.85rem;">' + Utils.escapeHtml(p.name) + ' <span class="text-muted">(' + Utils.escapeHtml(p.id) + ')</span></li>').join('') + '</ul>'
         : '<p class="text-muted" style="font-size:.85rem;">No products linked yet.</p>') +
       '<h3 style="margin-top:22px;font-size:.92rem;">Purchase History (' + purchaseHistory.length + ')</h3>' +
       (purchaseHistory.length
@@ -2005,12 +2039,13 @@ Boot.ready(function () {
   }
 
   window.addEventListener('store:refreshed', function () {
+    if (document.body.classList.contains('shift-locked')) return;
     const modal = document.getElementById('productModalOverlay');
-    if (!modal || !modal.classList.contains('open')) {
+    if ((!modal || !modal.classList.contains('open')) && document.getElementById('filterCategory')) {
       populateStaticSelects();
-      populateCompatBrandSelect();
+      if (document.getElementById('pCompatBrand')) populateCompatBrandSelect();
     }
-    renderProductsTable();
-    renderHistoryTable();
+    if (document.getElementById('productsTbody')) renderProductsTable();
+    if (document.getElementById('historyTbody')) renderHistoryTable();
   });
 });

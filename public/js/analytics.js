@@ -26,8 +26,12 @@ const Analytics = {
   salesInLastDays(sales, refDate, days) {
     const cutoff = new Date(refDate);
     cutoff.setDate(cutoff.getDate() - (days - 1));
-    cutoff.setHours(0, 0, 0, 0);
-    return sales.filter(s => new Date(s.date) >= cutoff && new Date(s.date) <= refDate);
+    const startKey = Analytics.dateKey(cutoff.toISOString());
+    const endKey = Analytics.dateKey(refDate.toISOString());
+    return sales.filter(s => {
+      const k = Analytics.dateKey(s.date);
+      return k >= startKey && k <= endKey;
+    });
   },
 
   salesInCurrentMonth(sales, refDate) {

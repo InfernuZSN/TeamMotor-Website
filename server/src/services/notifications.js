@@ -1,8 +1,8 @@
 const { Product, Warranty, WarrantyClaim, Customer, Notification, Sale } = require('../models');
 const { nextId } = require('../utils/counters');
 const { getSettings } = require('./settings');
-const { addMonths, today } = require('../utils/dates');
-const { warrantyStatus, hasConfiguredWarranty } = require('../utils/warranty');
+const { addMonths, today, isValidYmd } = require('../utils/dates');
+const { warrantyStatus } = require('../utils/warranty');
 
 const fmt = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' });
 
@@ -47,7 +47,10 @@ async function refreshNotifications(opts) {
         getSettings(),
         Product.find({ archived: { $ne: true } }).lean(),
         Warranty.find({ status: { $ne: 'Voided' } }).lean(),
-        Sale.find({ status: { $in: ['Voided', 'Cancelled', 'Refunded'] }, date: { $gte: sevenDaysAgo } }).sort({ date: -1 }).limit(10).lean(),
+        Sale.find({
+          status: { $in: ['Voided', 'Cancelled', 'Refunded'] },
+          $or: [{ 'voidInfo.at': { $gte: sevenDaysAgo } }, { date: { $gte: sevenDaysAgo } }]
+        }).sort({ 'voidInfo.at': -1, date: -1 }).limit(10).lean(),
         Notification.find({})
       ]);
 
@@ -74,13 +77,16 @@ async function refreshNotifications(opts) {
           Customer.find({ id: { $in: warranties.map(w => w.customerId).filter(Boolean) } }).lean()
         ]);
         warranties.forEach(w => {
+          const exp = String(w.warrantyExpiration || '').slice(0, 10);
+          if (!isValidYmd(exp)) return;
+          const start = String(w.warrantyStart || w.purchaseDate || '').slice(0, 10);
+          if (start && isValidYmd(start) && exp < start) return;
           const prod = products.find(x => x.id === w.productId);
-          if (prod && !hasConfiguredWarranty(prod)) return;
           if (warrantyStatus(w, claims.filter(c => c.warrantyId === w.id)) !== 'Expiring Soon') return;
           const c = customers.find(x => x.id === w.customerId);
           desired.set('warranty-expiring:' + w.id, {
             type: 'warranty-expiring', warrantyId: w.id, title: 'Warranty Expiring Soon', link: 'warranty.html',
-            message: (prod ? prod.name : (w.productName || 'An item')) + ' (' + (c ? c.name : 'Walk-in Customer') + ') expires ' + fmt(w.warrantyExpiration.slice(0, 10)) + '.'
+            message: (prod ? prod.name : (w.productName || 'An item')) + ' (' + (c ? c.name : 'Walk-in Customer') + ') expires ' + fmt(exp) + '.'
           });
         });
       }
@@ -106,10 +112,10 @@ async function refreshNotifications(opts) {
       for (const [key, d] of desired) {
         const cur = existingByKey.get(key);
         if (cur) {
+          if (cur.dismissed) continue;
           if (cur.message !== d.message) {
             cur.message = d.message;
             cur.read = false;
-            cur.dismissed = false;
             cur.date = new Date().toISOString();
             await cur.save();
           }

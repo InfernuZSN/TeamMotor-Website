@@ -5,13 +5,20 @@ mongoose.set('strictQuery', true);
 
 let connectPromise = null;
 
+mongoose.connection.on('disconnected', () => { connectPromise = null; });
+mongoose.connection.on('error', () => { connectPromise = null; });
+
 async function connect() {
   if (mongoose.connection.readyState === 1) return mongoose.connection;
+  if (mongoose.connection.readyState !== 2) connectPromise = null;
   if (!connectPromise) {
     connectPromise = mongoose.connect(config.mongoUri, {
       serverSelectionTimeoutMS: 8000,
       maxPoolSize: 10
-    }).then(() => mongoose.connection).catch((err) => {
+    }).then(() => {
+      connectPromise = null;
+      return mongoose.connection;
+    }).catch((err) => {
       connectPromise = null;
       throw err;
     });

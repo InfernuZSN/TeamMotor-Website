@@ -9,8 +9,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Poppins:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="css/style.css?v=12">
-<link rel="stylesheet" href="css/responsive.css">
+<link rel="stylesheet" href="css/style.css?v=20261130">
+<link rel="stylesheet" href="css/responsive.css?v=20261130">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body data-public>
@@ -142,9 +142,9 @@
   </div>
 </div>
 
-<script src="js/store.js"></script>
-<script src="js/analytics.js"></script>
-<script src="js/app.js?v=3"></script>
+<script src="js/store.js?v=20261130"></script>
+<script src="js/analytics.js?v=20261130"></script>
+<script src="js/app.js?v=20261130"></script>
 <script>
 Boot.ready(function () {
   // Already signed in with a still-valid token? Skip the form.
@@ -226,6 +226,7 @@ Boot.ready(function () {
   function startResendCooldown(seconds) {
     if (fpResendTimer) clearInterval(fpResendTimer);
     let left = seconds || 30;
+    fpResendBtn.dataset.keepDisabled = '1';
     fpResendBtn.disabled = true;
     fpResendBtn.textContent = 'Resend in ' + left + 's';
     fpResendTimer = setInterval(function () {
@@ -233,9 +234,11 @@ Boot.ready(function () {
       if (left <= 0) {
         clearInterval(fpResendTimer);
         fpResendTimer = null;
+        delete fpResendBtn.dataset.keepDisabled;
         fpResendBtn.disabled = false;
         fpResendBtn.textContent = 'Resend code';
       } else {
+        fpResendBtn.disabled = true;
         fpResendBtn.textContent = 'Resend in ' + left + 's';
       }
     }, 1000);
@@ -262,6 +265,9 @@ Boot.ready(function () {
 
   function closeForgotPasswordModal() {
     if (fpResendTimer) { clearInterval(fpResendTimer); fpResendTimer = null; }
+    delete fpResendBtn.dataset.keepDisabled;
+    fpResendBtn.disabled = false;
+    fpResendBtn.textContent = 'Resend code';
     fpOverlay.classList.remove('open');
     fpOverlay.setAttribute('aria-hidden', 'true');
   }
@@ -437,8 +443,11 @@ Boot.ready(function () {
     }
     if (!googleClientId) return;
 
+    let gsiAttempts = 0;
+    const MAX_GSI_ATTEMPTS = 67; // ~10s at 150ms interval
     function setupClient() {
       if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
+        if (++gsiAttempts >= MAX_GSI_ATTEMPTS) return;
         setTimeout(setupClient, 150);
         return;
       }

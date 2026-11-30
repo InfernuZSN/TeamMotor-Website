@@ -247,11 +247,13 @@ const Notification = make('Notification', 'notifications', {
 /* ---------- shifts ---------- */
 const Shift = make('Shift', 'shifts', {
   id: { ...idField },
-  username: { type: String, required: true, index: true },
+  username: { type: String, required: true },
   name: String,
   clockIn: { type: String, required: true, index: true },
   clockOut: { type: String, default: null }
 });
+Shift.schema.index({ username: 1, clockIn: -1 });
+Shift.schema.index({ username: 1 }, { name: 'uniq_open_shift_per_user', unique: true, partialFilterExpression: { clockOut: { $type: 'null' } } });
 
 /* ---------- audit_logs ---------- */
 const AuditLog = make('AuditLog', 'audit_logs', {

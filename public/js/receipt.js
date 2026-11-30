@@ -56,14 +56,14 @@ const Receipt = (function () {
         '<div class="rcpt-warranty-title">WARRANTY INFORMATION</div>' +
         warrantyItems.map(function (w) {
           const qtyPrefix = w.qty > 1 ? w.qty + '\u00D7 ' : '';
-          const idDisplay = w.id ? esc(w.id) : (d.isPreview ? 'Pending checkout' : (d.no || 'Active'));
+          const idDisplay = w.id ? esc(w.id) : (d.isPreview ? 'Pending checkout' : '');
           let durDisplay = esc(w.duration || '');
           if (w.coverage) {
             durDisplay = durDisplay ? (durDisplay + ' (' + esc(w.coverage) + ')') : esc(w.coverage);
           }
           return '<div class="rcpt-warranty-item">' +
             '<div class="rcpt-warranty-name">&#8226; ' + qtyPrefix + esc(w.name) + '</div>' +
-            '<div class="rcpt-warranty-row"><span>Warranty ID</span><span>: ' + idDisplay + '</span></div>' +
+            (idDisplay ? '<div class="rcpt-warranty-row"><span>Warranty ID</span><span>: ' + idDisplay + '</span></div>' : '') +
             (durDisplay ? '<div class="rcpt-warranty-row"><span>Duration</span><span>: ' + durDisplay + '</span></div>' : '') +
             (w.expires ? '<div class="rcpt-warranty-row"><span>Valid Until</span><span>: ' + esc(w.expires) + '</span></div>' : '') +
           '</div>';
@@ -98,9 +98,31 @@ const Receipt = (function () {
     '</div>';
   }
 
+  function toManilaDateStr(val) {
+    if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) {
+      return val.trim();
+    }
+    const dt = val instanceof Date ? val : new Date(val || Date.now());
+    const valid = !isNaN(dt.getTime()) ? dt : new Date();
+    return valid.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+  }
+
+  function formatDuration(n, unit) {
+    const num = Number(n);
+    if (!(num > 0)) return '';
+    let u = String(unit || 'months');
+    u = (num === 1 ? u.replace(/s$/i, '') : u);
+    u = u.charAt(0).toUpperCase() + u.slice(1);
+    return num + ' ' + u;
+  }
+
   /* Extract warranty records for items on the receipt (Option A: groups identical products with quantity) */
   function getWarrantyItems(d) {
     if (!d || !Array.isArray(d.items) || !d.items.length) return [];
+    const saleStatus = d.status ? String(d.status) : '';
+    if (!d.isPreview && (saleStatus === 'Voided' || saleStatus === 'Cancelled' || saleStatus === 'Refunded')) {
+      return [];
+    }
 
     const grouped = [];
     const groupedMap = new Map();
@@ -119,62 +141,81 @@ const Receipt = (function () {
 
     const storeWarranties = (typeof Store !== 'undefined' && Store.get && Array.isArray(Store.get('warranties', []))) ? Store.get('warranties', []) : [];
     const storeProducts = (typeof Store !== 'undefined' && Store.get && Array.isArray(Store.get('products', []))) ? Store.get('products', []) : [];
-    const explicitWarranties = Array.isArray(d.warranties) ? d.warranties : [];
+    const hasExplicitWarranties = Array.isArray(d.warranties);
+    const activeExplicit = hasExplicitWarranties
+      ? d.warranties.filter(function (w) { return w && w.status !== 'Voided'; })
+      : [];
+    const activeStoreWarranties = (!hasExplicitWarranties && d.no && storeWarranties.length)
+      ? storeWarranties.filter(function (w) { return w && w.saleId === d.no && w.status !== 'Voided'; })
+      : [];
+    const candidateWarranties = hasExplicitWarranties ? activeExplicit : activeStoreWarranties;
 
-    const baseDate = d.date instanceof Date ? d.date : new Date(d.date || Date.now());
-    const baseDateStr = !isNaN(baseDate.getTime()) ? baseDate.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+    const baseDateStr = toManilaDateStr(d.date);
 
     const out = [];
     grouped.forEach(function (it) {
       const pId = it.productId;
       const pNameLower = (it.name || '').toLowerCase().trim();
 
-      // Match explicit warranties attached to sale or stored in Store
-      let matchedWar = explicitWarranties.find(function (w) {
-        return (pId && w.productId === pId) || ((w.productName || '').toLowerCase().trim() === pNameLower);
-      });
-
-      if (!matchedWar && d.no && storeWarranties.length) {
-        matchedWar = storeWarranties.find(function (w) {
-          return w.saleId === d.no && ((pId && w.productId === pId) || ((w.productName || '').toLowerCase().trim() === pNameLower));
+      if (!d.isPreview) {
+        const matchedWar = candidateWarranties.find(function (w) {
+          return (pId && w.productId === pId) || ((w.productName || '').toLowerCase().trim() === pNameLower);
         });
+        if (!matchedWar) return;
+
+        let dur = '';
+        if (Number(matchedWar.duration) > 0 && matchedWar.unit) {
+          dur = formatDuration(matchedWar.duration, matchedWar.unit);
+        } else {
+          const startStr = (matchedWar.warrantyStart || matchedWar.purchaseDate || '').slice(0, 10);
+          const expStr = (matchedWar.warrantyExpiration || '').slice(0, 10);
+          if (startStr && expStr) {
+            const diff = Math.round((new Date(expStr + 'T00:00:00') - new Date(startStr + 'T00:00:00')) / 86400000);
+            if (diff > 0) dur = diff + ' ' + (diff === 1 ? 'Day' : 'Days');
+          }
+        }
+
+        const coverage = matchedWar.coverage || 'Standard parts warranty';
+        const exp = matchedWar.warrantyExpiration || '';
+        let expFormatted = exp;
+        if (exp) {
+          const expDt = new Date(exp.slice(0, 10) + 'T00:00:00');
+          if (!isNaN(expDt.getTime())) {
+            expFormatted = expDt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+          }
+        }
+
+        out.push({
+          productId: pId,
+          name: it.name,
+          qty: it.qty,
+          id: matchedWar.id || '',
+          duration: dur,
+          coverage: coverage,
+          expires: expFormatted
+        });
+        return;
       }
 
-      // Match product definition in Store
+      // Preview receipt: estimate warranty from current catalog product definition
       let prod = null;
       if (storeProducts.length) {
         prod = (pId && storeProducts.find(function (p) { return p.id === pId; })) ||
                storeProducts.find(function (p) { return (p.name || '').toLowerCase().trim() === pNameLower; });
       }
-
-      const hasWarranty = matchedWar || (prod && typeof Utils !== 'undefined' && Utils.hasProductWarranty && Utils.hasProductWarranty(prod));
-      if (!hasWarranty) return;
+      if (!prod || typeof Utils === 'undefined' || !Utils.hasProductWarranty || !Utils.hasProductWarranty(prod)) return;
 
       let dur = '';
-      if (matchedWar && matchedWar.duration && matchedWar.unit) {
-        const n = Number(matchedWar.duration);
-        let u = String(matchedWar.unit || 'months');
-        u = (n === 1 ? u.replace(/s$/, '') : u);
-        u = u.charAt(0).toUpperCase() + u.slice(1);
-        dur = n + ' ' + u;
-      } else if (prod && Number(prod.warrantyDuration) > 0) {
-        const n = Number(prod.warrantyDuration);
-        let u = String(prod.warrantyUnit || 'months');
-        u = (n === 1 ? u.replace(/s$/, '') : u);
-        u = u.charAt(0).toUpperCase() + u.slice(1);
-        dur = n + ' ' + u;
-      } else if (prod && Number(prod.warrantyDays) > 0) {
+      if (Number(prod.warrantyDuration) > 0) {
+        dur = formatDuration(prod.warrantyDuration, prod.warrantyUnit || 'months');
+      } else if (Number(prod.warrantyDays) > 0) {
         const dDays = Number(prod.warrantyDays);
         dur = dDays + ' ' + (dDays === 1 ? 'Day' : 'Days');
-      } else if (matchedWar && matchedWar.warrantyStart && matchedWar.warrantyExpiration) {
-        const diff = Math.round((new Date(matchedWar.warrantyExpiration) - new Date(matchedWar.warrantyStart)) / 86400000);
-        if (diff > 0) dur = diff + ' Days';
       }
 
-      const coverage = (matchedWar && matchedWar.coverage) || (prod && prod.warrantyType) || 'Standard parts warranty';
-
-      let exp = matchedWar ? (matchedWar.warrantyExpiration || '') : '';
-      if (!exp && prod && typeof Utils !== 'undefined' && Utils.calculateWarrantyExpiry) {
+      const coverage = prod.warrantyType || 'Standard parts warranty';
+      let exp = '';
+      if (typeof Utils !== 'undefined' && Utils.calculateWarrantyExpiry) {
         if (Number(prod.warrantyDuration) > 0) {
           exp = Utils.calculateWarrantyExpiry(baseDateStr, prod.warrantyDuration, prod.warrantyUnit || 'months');
         } else if (Number(prod.warrantyDays) > 0) {
@@ -194,7 +235,7 @@ const Receipt = (function () {
         productId: pId,
         name: it.name,
         qty: it.qty,
-        id: matchedWar ? matchedWar.id : '',
+        id: '',
         duration: dur,
         coverage: coverage,
         expires: expFormatted

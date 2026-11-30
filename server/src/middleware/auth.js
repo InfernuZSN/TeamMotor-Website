@@ -35,10 +35,16 @@ const adminOnly = requireRole('Admin');
 
 /* Staff Shift Gate — Staff users must have an active (ongoing) shift (clockOut: null) in MongoDB
    to access or mutate Inventory, POS/Sales, Customers, and Warranties. Admin accounts are exempt. */
+async function getActiveShift(req) {
+  if (!req || !req.user) return null;
+  if (req.user.role === 'Admin') return { exempt: true };
+  return Shift.findOne({ username: req.user.username, clockOut: null }).lean();
+}
+
 const requireActiveShift = wrap(async (req, res, next) => {
   if (!req.user) throw new HttpError(401, 'Authentication required.');
   if (req.user.role === 'Admin') return next();
-  const activeShift = await Shift.findOne({ username: req.user.username, clockOut: null }).lean();
+  const activeShift = await getActiveShift(req);
   if (!activeShift) {
     throw new HttpError(403, 'Clock-in required: You must clock in to your shift on My Profile before accessing Inventory, POS, Sales, Customers, or Warranty.');
   }
@@ -46,4 +52,4 @@ const requireActiveShift = wrap(async (req, res, next) => {
   next();
 });
 
-module.exports = { signToken, authenticate, requireRole, adminOnly, requireActiveShift };
+module.exports = { signToken, authenticate, requireRole, adminOnly, getActiveShift, requireActiveShift };

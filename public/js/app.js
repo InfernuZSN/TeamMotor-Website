@@ -76,6 +76,11 @@ function getSession() {
 }
 
 function setSession(token, user) {
+  try {
+    window.sessionStorage.removeItem('teammotor:bootstrap');
+    window.sessionStorage.removeItem('teammotor:bootstrap_time');
+  } catch (e) {}
+  if (typeof Store !== 'undefined' && Store.clear) Store.clear();
   Api.setToken(token);
   Api.setUser(user);
 }
@@ -409,19 +414,49 @@ function closeMobileSidebar() {
   if (scrim) scrim.classList.remove('open');
 }
 
+function syncModalOpenClass() {
+  if (!document.body) return;
+  document.body.classList.toggle('modal-open', !!document.querySelector('.modal-overlay.open, .pt-overlay.open'));
+}
+
+let modalObserverBound = false;
+function initModalStateObserver() {
+  if (modalObserverBound || !document.body || typeof MutationObserver !== 'function') return;
+  modalObserverBound = true;
+  syncModalOpenClass();
+  const isModalEl = function (node) {
+    return node && node.nodeType === 1 && node.classList &&
+      (node.classList.contains('modal-overlay') || node.classList.contains('pt-overlay'));
+  };
+  const obs = new MutationObserver(function (mutations) {
+    for (let i = 0; i < mutations.length; i++) {
+      const m = mutations[i];
+      if (m.type === 'attributes' && isModalEl(m.target)) {
+        syncModalOpenClass();
+        return;
+      }
+      if (m.type === 'childList') {
+        for (let j = 0; j < m.addedNodes.length; j++) {
+          if (isModalEl(m.addedNodes[j])) { syncModalOpenClass(); return; }
+        }
+        for (let j = 0; j < m.removedNodes.length; j++) {
+          if (isModalEl(m.removedNodes[j])) { syncModalOpenClass(); return; }
+        }
+      }
+    }
+  });
+  obs.observe(document.body, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
+}
+
 function openModal(id) {
   const el = document.getElementById(id);
   if (el) el.classList.add('open');
-  const toggleBtn = document.getElementById('sidebarToggle');
-  if (toggleBtn) toggleBtn.style.display = 'none';
+  syncModalOpenClass();
 }
 function closeModal(id) {
   const el = document.getElementById(id);
   if (el) el.classList.remove('open');
-  if (!document.querySelector('.modal-overlay.open, .pt-overlay.open')) {
-    const toggleBtn = document.getElementById('sidebarToggle');
-    if (toggleBtn && window.innerWidth > 768) toggleBtn.style.display = '';
-  }
+  syncModalOpenClass();
 }
 
 function renderTopbarActions() {
@@ -457,7 +492,11 @@ function renderTopbarActions() {
   document.getElementById('myProfileBtn').addEventListener('click', () => {
     window.location.href = 'profile.html';
   });
-  document.getElementById('logoutBtn').addEventListener('click', logout);
+  const logoutBtn = document.getElementById('logoutBtn');
+  if (logoutBtn) {
+    logoutBtn.dataset.logoutBound = '1';
+    logoutBtn.addEventListener('click', logout);
+  }
   if (!topbarDocClickBound) {
     topbarDocClickBound = true;
     document.addEventListener('click', () => {
@@ -487,6 +526,7 @@ function requireRole(role) {
 }
 
 function renderShiftLockedView(activeKey) {
+  if (document.body) document.body.classList.add('shift-locked');
   const session = getSession();
   const normKey = String(activeKey || '').toLowerCase().replace(/\.html$/, '');
   const label = SHIFT_REQUIRED_PAGES[normKey] || 'this menu';
@@ -506,18 +546,26 @@ function renderShiftLockedView(activeKey) {
   document.querySelectorAll('.modal-overlay:not(#guideModalOverlay), .pt-overlay').forEach(function (el) {
     el.remove();
   });
+  syncModalOpenClass();
 
   const page = document.querySelector('.page');
   if (page) {
+    page.style.visibility = '';
     page.innerHTML = lockCardHtml;
   }
   const ptMain = document.querySelector('.pt-main');
   if (ptMain) {
+    ptMain.style.visibility = '';
     ptMain.style.display = 'block';
     ptMain.style.overflowY = 'auto';
     ptMain.innerHTML = lockCardHtml;
     const heldBtn = document.getElementById('heldBtn');
     if (heldBtn) heldBtn.style.display = 'none';
+  }
+  const logoutBtn = document.getElementById('logoutBtn');
+  if (logoutBtn && !logoutBtn.dataset.logoutBound) {
+    logoutBtn.dataset.logoutBound = '1';
+    logoutBtn.addEventListener('click', logout);
   }
 }
 
@@ -552,7 +600,8 @@ const SIDEBAR_COLLAPSED_KEY = 'motoshop:sidebarCollapsed';
 (function applyImmediateShellRender() {
   try {
     if (!document.body || document.body.hasAttribute('data-public')) return;
-    if (!getSession()) return;
+    const session = getSession();
+    if (!session) return;
     const PAGE_KEYS = {
       'index': 'dashboard', 'index.html': 'dashboard', '': 'dashboard',
       'inventory': 'inventory', 'inventory.html': 'inventory',
@@ -568,10 +617,14 @@ const SIDEBAR_COLLAPSED_KEY = 'motoshop:sidebarCollapsed';
     const file = (location.pathname.split('/').pop() || 'index.html').toLowerCase();
     const key = PAGE_KEYS[file] || PAGE_KEYS[file.replace(/\.html$/, '')] || '';
     initSidebarToggle();
+    initModalStateObserver();
     renderSidebar(key);
     renderTopbarActions();
-    if (typeof Store !== 'undefined' && Store.isLoaded && Store.isLoaded() && isShiftRequiredKey(key) && !isStaffClockedIn(getSession())) {
-      renderShiftLockedView(key);
+    if (session.role === 'Staff' && isShiftRequiredKey(key) && (!Store.isLoaded || !Store.isLoaded() || !isStaffClockedIn(session))) {
+      const page = document.querySelector('.page');
+      if (page) page.style.visibility = 'hidden';
+      const ptMain = document.querySelector('.pt-main');
+      if (ptMain) ptMain.style.visibility = 'hidden';
     }
   } catch (e) {}
 })();
@@ -626,8 +679,13 @@ function bindEscapeToCloseModals() {
 function initShell(activeKey) {
   if (!requireSession()) return false;
   initSidebarToggle();
+  initModalStateObserver();
   renderSidebar(activeKey);
   renderTopbarActions();
+  const pageEl = document.querySelector('.page');
+  if (pageEl) pageEl.style.visibility = '';
+  const ptMainEl = document.querySelector('.pt-main');
+  if (ptMainEl) ptMainEl.style.visibility = '';
   if (!shellEventsBound) {
     shellEventsBound = true;
     bindProfileAvatarSync();
@@ -655,6 +713,12 @@ function initShell(activeKey) {
       renderSidebar(curKey);
       syncProfileAvatars();
       if (window.Notifications) Notifications.render();
+      if (document.body && document.body.classList.contains('shift-locked')) {
+        if (!isShiftRequiredKey(curKey) || isStaffClockedIn(getSession())) {
+          location.reload();
+        }
+        return;
+      }
       requireShiftClockIn(curKey);
     });
   }

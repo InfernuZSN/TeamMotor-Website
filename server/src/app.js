@@ -90,7 +90,7 @@ api.use('/warranties', requireActiveShift, require('./routes/warranties'));
 api.use('/notifications', misc.notifications);
 api.use('/audit', misc.auditRouter);
 api.use('/settings', misc.settings);
-api.use('/reports', misc.reports);
+api.use('/reports', requireActiveShift, misc.reports);
 app.use('/api', api);
 app.use('/api', notFoundHandler);
 

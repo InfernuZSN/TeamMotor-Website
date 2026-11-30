@@ -91,7 +91,7 @@ Boot.ready(function () {
     const q = document.getElementById('salesSearch').value.trim().toLowerCase();
     const list = filterSales(document.getElementById('salesFilter').value).filter(function (s) {
       return !q || [s.id, s.staff, s.paymentMethod, s.status].some(function (f) { return f && String(f).toLowerCase().indexOf(q) !== -1; }) ||
-        s.items.some(function (i) { return i.name.toLowerCase().indexOf(q) !== -1; });
+        (s.items || []).some(function (i) { return i.name.toLowerCase().indexOf(q) !== -1; });
     });
     const counted = list.filter(Utils.isCountable);
     const recent = pgSales.slice(Analytics.recentSales(list, list.length), q + '|' + document.getElementById('salesFilter').value);
@@ -103,7 +103,8 @@ Boot.ready(function () {
       (list.length !== counted.length ? ' (+' + (list.length - counted.length) + ' voided/refunded)' : '');
     document.getElementById('recentOrdersTbody').innerHTML = recent.length
       ? recent.map(s => {
-          const itemSummary = s.items.length === 1 ? s.items[0].name : s.items[0].name + ' +' + (s.items.length - 1) + ' more';
+          const items = Array.isArray(s.items) ? s.items : [];
+          const itemSummary = !items.length ? '\u2014' : (items.length === 1 ? items[0].name : items[0].name + ' +' + (items.length - 1) + ' more');
           return '<tr class="' + (Utils.isCountable(s) ? '' : 'sale-voided-row') + '">' +
             '<td data-label="Order" class="mobile-cell-primary" style="font-weight:700;color:var(--ink);">' + s.id + '</td>' +
             '<td data-label="Date" class="text-muted">' + Utils.formatDateTime(s.date) + '</td>' +
@@ -349,19 +350,24 @@ Boot.ready(function () {
     const categories = Store.get('categories', []);
     const ranked = Analytics.rankProductsBySales(liveProducts, liveSales);
 
-    const top5 = ranked.slice(0, 5);
-    const bottom5 = ranked.slice(-5).reverse();
+    const top5 = ranked.filter(function (r) { return r.unitsSold > 0; }).slice(0, 5);
+    const top5Set = new Set(top5);
+    const bottom5 = ranked.slice().reverse().filter(function (r) { return !top5Set.has(r); }).slice(0, 5);
     const maxSold = Math.max(1, top5[0] ? top5[0].unitsSold : 1);
     document.getElementById('topSellersList').innerHTML = hbarList(top5, false, maxSold);
     document.getElementById('slowMoversList').innerHTML = hbarList(bottom5, true, maxSold);
 
-    const fastList = ranked.slice(0, Math.min(5, Math.ceil(ranked.length / 2)));
-    const slowList = ranked.slice(-Math.min(5, Math.floor(ranked.length / 2))).reverse();
+    const fastCount = Math.min(5, Math.ceil(ranked.length / 2));
+    const slowCount = Math.min(5, Math.floor(ranked.length / 2));
+    const fastList = fastCount > 0 ? ranked.slice(0, fastCount) : [];
+    const fastSet = new Set(fastList);
+    const slowList = slowCount > 0 ? ranked.slice(-slowCount).reverse().filter(function (r) { return !fastSet.has(r); }) : [];
     renderMovementTable('fastMovingTbody', fastList, categories);
     renderMovementTable('slowMovingTbody', slowList, categories);
   }
   updateMovementTables();
   window.addEventListener('store:refreshed', function () {
+    if (document.body.classList.contains('shift-locked')) return;
     renderKpiCards();
     renderDaySummary();
     renderOrders();

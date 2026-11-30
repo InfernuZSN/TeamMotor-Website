@@ -93,8 +93,8 @@ Boot.ready(function () {
     switch (code) {
       case 'auth.login': return (d.username || a.username || 'User') + ' signed in';
       case 'auth.logout': return (d.username || a.username || 'User') + ' signed out';
-      case 'auth.login_failed': return 'Failed sign-in attempt for \u201c' + (d.username || '?') + '\u201d';
-      case 'auth.login_blocked': return 'Blocked sign-in for \u201c' + (d.username || '?') + '\u201d' + (d.reason ? ' (' + d.reason + ' account)' : '');
+      case 'auth.login_failed': return 'Failed sign-in attempt for \u201c' + (d.username || d.email || 'unknown') + '\u201d';
+      case 'auth.login_blocked': return 'Blocked sign-in for \u201c' + (d.username || d.email || 'unknown') + '\u201d' + (d.reason ? ' (' + d.reason + ' account)' : '');
       case 'user.password_change': return (d.changedBy === 'admin' ? 'Admin reset the password of ' : 'Changed own password \u2014 ') + (who || a.entityId || '');
       case 'user.profile_update': return 'Profile of ' + (who || a.entityId) + (ch.length ? ': ' + changeText(ch, 3) : d.photoChanged ? ': photo changed' : ': no field changes');
       case 'user.update': return 'Updated ' + (who || a.entityId) + (ch.length ? ': ' + changeText(ch, 3) : '') + (d.passwordReset ? (ch.length ? '; ' : ': ') + 'password reset' : '');
@@ -147,7 +147,9 @@ Boot.ready(function () {
     if ($('auTo').value) p.set('to', $('auTo').value);
     return p.toString();
   }
+  let loadSeq = 0;
   async function load() {
+    const seq = ++loadSeq;
     try {
       const qs = query();
       let r = null;
@@ -157,6 +159,7 @@ Boot.ready(function () {
         r = await pending;
       }
       if (!r) r = await Api.get('/audit?' + qs);
+      if (seq !== loadSeq) return;
       lastRows = r.rows;
       pg.update(r.total, r.page);
       $('auTbody').innerHTML = r.rows.length ? r.rows.map(function (a, i) {
@@ -169,7 +172,10 @@ Boot.ready(function () {
           '<td class="text-muted mono-num">' + esc(a.ip || '') + '</td>' +
           '<td class="text-center col-actions mobile-cell-actions" data-label="View"><button type="button" class="icon-btn au-view-btn" title="View details" aria-label="View details" data-mobile-label="View" data-view="' + i + '">' + icon('eye') + '</button></td></tr>';
       }).join('') : '<tr><td colspan="7"><div class="empty-state">' + icon('history') + '<h3>No matching entries</h3></div></td></tr>';
-    } catch (err) { showToast(err.message, 'danger'); }
+    } catch (err) {
+      if (seq !== loadSeq) return;
+      showToast(err.message, 'danger');
+    }
   }
   const SENS = ['user.password_change', 'auth.login_failed', 'auth.login_blocked', 'sale.void', 'sale.voided', 'sale.cancelled', 'sale.refunded', 'sale.refund', 'stock.adjust', 'stock.out', 'user.create', 'user.update', 'user.delete', 'product.archive', 'product.delete', 'customer.deactivate', 'settings.update'];
   const isSensitive = function (a) { return SENS.indexOf(a) !== -1; };
@@ -224,7 +230,7 @@ Boot.ready(function () {
     });
     document.querySelectorAll('[data-close="auDetailOverlay"]').forEach(function (b) { b.addEventListener('click', closeDetail); });
     $('auDetailOverlay').addEventListener('click', function (e) { if (e.target === this) closeDetail(); });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDetail(); });
+    document.addEventListener('keydown', function (e) { if (e.defaultPrevented) return; if (e.key === 'Escape') closeDetail(); });
     $('auExport').addEventListener('click', function () {
       Utils.exportToCSV('teammotor-audit-trail.csv', ['When', 'User', 'Username', 'Role', 'Action', 'Action (code)', 'Record', 'Summary', 'Details', 'IP'],
         lastRows.map(function (a) { return [a.at, a.userName || '', a.username || '', a.role || '', label(a.action), a.action, a.entityId || '', summary(a), JSON.stringify(a.details || {}), a.ip || '']; }));

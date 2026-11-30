@@ -15,10 +15,11 @@ Boot.ready(function () {
   function read() {
     const prev = Store.get('settings', {});
     const shopName = $('sShopName') ? $('sShopName').value.trim() : (prev.shopName || 'TeamMotor');
+    const rawExpiry = $('sExpiry').value.trim();
     return {
       shopName: shopName, tagline: $('sTagline').value.trim(), addressLines: lines($('sAddress').value), phone: $('sPhone').value.trim(),
       tin: $('sTin').value.trim(), receiptFooter: lines($('sFooter').value), vatEnabled: $('sVatEnabled').checked,
-      vatRate: (parseFloat($('sVatRate').value) || 0) / 100, vatMode: $('sVatMode').value, expiryWarningMonths: parseInt($('sExpiry').value, 10) || 3
+      vatRate: (parseFloat($('sVatRate').value) || 0) / 100, vatMode: $('sVatMode').value, expiryWarningMonths: rawExpiry === '' ? NaN : Number(rawExpiry)
     };
   }
   function preview() {
@@ -39,9 +40,24 @@ Boot.ready(function () {
       const body = read();
       if (!body.shopName) { $('setError').textContent = 'Shop name is required.'; return; }
       if (body.vatRate < 0 || body.vatRate > 1) { $('setError').textContent = 'VAT rate must be between 0 and 100.'; return; }
+      if (!Number.isInteger(body.expiryWarningMonths) || body.expiryWarningMonths < 1 || body.expiryWarningMonths > 24) {
+        const msg = 'Expiry warning window must be a whole number between 1 and 24 months.';
+        $('setError').textContent = msg;
+        showToast(msg, 'danger');
+        $('sExpiry').focus();
+        return;
+      }
       $('setError').textContent = '';
       Utils.withBusy($('setSaveBtn'), async function () {
-        try { const s = await Api.put('/settings', body); Store.set('settings', s); fill(s); preview(); showToast('Settings saved. They apply to new sales.', 'ok'); }
+        try {
+          const s = await Api.put('/settings', body);
+          Store.set('settings', s);
+          fill(s);
+          preview();
+          if (typeof renderSidebar === 'function') renderSidebar('settings');
+          if (Store.syncInBackground) Store.syncInBackground();
+          showToast('Settings saved. They apply to new sales.', 'ok');
+        }
         catch (err) { $('setError').textContent = err.message; showToast(err.message, 'danger'); }
       });
     });

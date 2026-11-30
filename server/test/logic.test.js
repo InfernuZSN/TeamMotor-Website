@@ -1694,11 +1694,82 @@ test('Sidebar Toggle in POS & Modals: hidden on mobile, hidden during active mod
   assert.ok(posCss.includes(':has(.pt-overlay.open)') || posCss.includes(':has(.modal-overlay.open)'), 'pos.css must hide sidebar-toggle when modal overlays are active');
   assert.ok(styleCss.includes(':has(.modal-overlay.open)') || styleCss.includes(':has(.pt-overlay.open)'), 'style.css must hide sidebar-toggle when modal overlays are active');
 
-  // 3. Script level modal protection
-  assert.ok(posJs.includes("toggleBtn.style.display = 'none'"), 'pos.js openModal must hide sidebarToggle');
-  assert.ok(appJs.includes("toggleBtn.style.display = 'none'"), 'app.js openModal must hide sidebarToggle');
+  // 3. Script level modal protection (body.modal-open class + MutationObserver instead of sticky inline styles)
+  assert.ok(posJs.includes('syncModalOpenClass') || posJs.includes("classList.toggle('modal-open'"), 'pos.js openModal must toggle body.modal-open class');
+  assert.ok(appJs.includes('syncModalOpenClass') && appJs.includes('MutationObserver'), 'app.js must sync body.modal-open class with MutationObserver');
+  assert.ok(styleCss.includes('body.modal-open .sidebar-toggle') && posCss.includes('body.modal-open .sidebar-toggle'), 'CSS must hide sidebar-toggle when body.modal-open is set');
 
   // 4. Desktop z-index sanity: toggle must not exceed overlay z-index (100)
   assert.ok(!posCss.includes('z-index: 120;'), 'pos.css must not assign z-index: 120 to sidebar-toggle');
   assert.ok(posCss.includes('.pos-terminal .sidebar-toggle {\n  z-index: 35;'), 'pos.css must constrain sidebar-toggle to z-index: 35');
+});
+
+/* ------------------------------------------------------------------------------
+   63. AUDIT REMEDIATION REGRESSIONS
+   ------------------------------------------------------------------------------ */
+test('Audit Remediation: FEFO expiry, warranty safety, XSS/NoSQL hardening, cache/receipt integrity, and mobile CSS', async () => {
+  const vm = require('vm');
+  const { addMonths, isValidYmd } = require('../src/utils/dates');
+  const { computeActiveBatches } = require('../src/services/inventory');
+
+  // 1. Dates: addMonths truncates floats and isValidYmd rejects impossible calendar dates
+  assert.strictEqual(addMonths('2026-05-10', 1.5), '2026-06-10');
+  assert.strictEqual(isValidYmd('2026-02-28'), true);
+  assert.strictEqual(isValidYmd('2026-02-31'), false);
+  assert.strictEqual(isValidYmd('2026-99-99'), false);
+
+  // 2. FEFO batch reconstruction: does not retroactively tag non-expiring initial stock & preserves expiry on void restock
+  const batches = computeActiveBatches({ id: 'P1', stock: 10, expirationDate: '2027-06-01' }, [
+    { type: 'Stock In', reference: 'Initial stock', quantity: 5, expirationDate: null, date: '2026-01-01T00:00:00Z' },
+    { type: 'Stock In', reference: 'PO-1', quantity: 10, expirationDate: '2027-06-01', date: '2026-02-01T00:00:00Z' },
+    { type: 'Sale', reference: 'SALE-0001', quantity: -5, expirationDate: null, date: '2026-03-01T00:00:00Z' }
+  ]);
+  const nonExp = batches.find(b => b.expirationDate === null);
+  assert.ok(nonExp && nonExp.remainingQty === 5, 'non-expiring initial stock must remain non-expiring');
+
+  // 3. Backend warranties must never destructively delete issued warranties on GET
+  const warRoute = fs.readFileSync(resolveRoot('server/src/routes/warranties.js'), 'utf8');
+  const miscRoute = fs.readFileSync(resolveRoot('server/src/routes/misc.js'), 'utf8');
+  assert.ok(!warRoute.includes('Warranty.deleteMany'), 'GET /api/warranties must not delete issued warranties');
+  assert.ok(!miscRoute.includes('Warranty.deleteMany'), 'GET /api/bootstrap must not delete issued warranties');
+
+  // 4. Strict product image validation in store.js (blocks quote-breakout XSS)
+  const storeJs = fs.readFileSync(resolveRoot('public/js/store.js'), 'utf8');
+  const sCtx = { window: { location: { origin: 'http://localhost', pathname: '/' } }, document: { querySelector: () => null }, localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }, sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } };
+  vm.runInNewContext(storeJs + '; this.Utils = Utils;', sCtx);
+  assert.strictEqual(sCtx.Utils.productImage({ image: 'data:image/png" onerror="alert(1)' }), '');
+  assert.strictEqual(sCtx.Utils.productThumbnail({ thumbnail: 'data:image/png" onerror="alert(1)' }), '');
+  assert.strictEqual(sCtx.Utils.productImage({ image: 'lights' }), '');
+
+  // 5. Receipt: does not fabricate warranty from catalog on non-preview sales and omits warranties on voided sales
+  const receiptJs = fs.readFileSync(resolveRoot('public/js/receipt.js'), 'utf8');
+  const rCtx = {
+    window: {},
+    Utils: sCtx.Utils,
+    Store: { get: (k) => k === 'products' ? [{ id: 'P1', name: 'Headlight', warrantyDuration: 6, warrantyUnit: 'months', warrantyType: 'Defects' }] : [] },
+    document: { createElement: () => ({}), getElementById: () => null }
+  };
+  vm.runInNewContext(receiptJs + '; this.Receipt = Receipt;', rCtx);
+  const noWarHtml = rCtx.Receipt.html({
+    no: 'SALE-0010', date: '2026-11-22T10:00:00Z', status: 'Completed', paymentMethod: 'Cash',
+    items: [{ productId: 'P1', name: 'Headlight', qty: 1, price: 500 }],
+    subtotal: 500, discount: 0, total: 500, amountReceived: 500, changeAmount: 0,
+    warranties: [], isPreview: false
+  });
+  assert.ok(!noWarHtml.includes('WARRANTY INFORMATION'), 'completed sale with warranties: [] must not fabricate warranty from current catalog');
+  const voidHtml = rCtx.Receipt.html({
+    no: 'SALE-0011', date: '2026-11-22T10:00:00Z', status: 'Voided', paymentMethod: 'Cash',
+    items: [{ productId: 'P1', name: 'Headlight', qty: 1, price: 500 }],
+    subtotal: 500, discount: 0, total: 500, amountReceived: 500, changeAmount: 0,
+    warranties: [{ id: 'WAR-001', productId: 'P1', duration: 6, unit: 'months', warrantyExpiration: '2027-05-22', status: 'Voided' }],
+    isPreview: false
+  });
+  assert.ok(!voidHtml.includes('WARRANTY INFORMATION'), 'voided sale receipt must omit warranty information');
+
+  // 6. CSS: Sales mobile columns re-enabled, print overflow visible, sticky overflow-x: clip
+  const respCss = fs.readFileSync(resolveRoot('public/css/responsive.css'), 'utf8');
+  const posCss = fs.readFileSync(resolveRoot('public/css/pos.css'), 'utf8');
+  assert.ok(respCss.includes('.page-sales #tab-overview td:nth-child(2)'), 'responsive.css must re-enable Sales Date column on mobile');
+  assert.ok(respCss.includes('overflow-x: clip;'), 'responsive.css must use overflow-x: clip for mobile sticky positioning');
+  assert.ok(posCss.includes('@media print') && posCss.includes('overflow: visible !important'), 'pos.css must allow full receipt printing without viewport clipping');
 });

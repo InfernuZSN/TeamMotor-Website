@@ -37,9 +37,11 @@
   html {
     font-size: 16px;
     overflow-x: hidden;
+    overflow-x: clip;
   }
   body {
     overflow-x: hidden;
+    overflow-x: clip;
     width: 100%;
     max-width: 100vw;
     box-sizing: border-box;
@@ -58,11 +60,13 @@
     width: 100%;
     max-width: 100vw;
     overflow-x: hidden;
+    overflow-x: clip;
   }
   .main {
     min-width: 0;
     max-width: 100vw;
     overflow-x: hidden;
+    overflow-x: clip;
   }
   .sidebar {
     position: fixed;
@@ -209,12 +213,19 @@
     display: none !important;
   }
   .search-clear-btn svg {
+    position: static;
+    left: auto;
+    top: auto;
+    transform: none;
     width: 1rem;
     height: 1rem;
     stroke: currentColor;
     fill: none;
     stroke-width: 2.2;
     stroke-linecap: round;
+  }
+  .guide-search-wrap .search-clear-btn {
+    display: none !important;
   }
 
   /* Page layout & headers */
@@ -539,7 +550,11 @@
   #tab-products td:nth-child(2),
   #tab-products td:nth-child(5),
   #tab-products td:nth-child(9),
-  #tab-history td:nth-child(5) {
+  #tab-history td:nth-child(5),
+  .page-sales #tab-overview td:nth-child(2),
+  .page-sales #tab-overview td:nth-child(4),
+  .page-sales #tab-overview td:nth-child(5),
+  .page-sales #tab-movement td:nth-child(2) {
     display: flex !important;
   }
 
@@ -580,13 +595,18 @@
   table:not(.rcpt-items):not(.order-table) tbody tr.stock-flag.flag-ok {
     border-left: 4px solid var(--ok);
   }
-  table:not(.rcpt-items):not(.order-table) tbody tr.mobile-empty-row {
-    display: block;
+  table:not(.rcpt-items):not(.order-table) tbody tr.mobile-empty-row,
+  table:not(.rcpt-items):not(.order-table) tbody tr:has(> td[colspan]) {
+    display: block !important;
+    grid-template-columns: none !important;
     padding: 1.5rem 1rem;
     text-align: center;
   }
-  table:not(.rcpt-items):not(.order-table) tbody tr.mobile-empty-row > td {
-    align-items: center;
+  table:not(.rcpt-items):not(.order-table) tbody tr.mobile-empty-row > td,
+  table:not(.rcpt-items):not(.order-table) tbody tr:has(> td[colspan]) > td {
+    grid-column: 1 / -1 !important;
+    justify-content: center !important;
+    align-items: center !important;
     text-align: center !important;
     width: 100% !important;
   }
@@ -1453,6 +1473,33 @@
     color: var(--ink) !important;
     font-weight: 500 !important;
   }
+
+  /* Empty-state rows must override table-specific grid rules (Users, Audit Trail) */
+  #usersTbody tr.mobile-empty-row,
+  #usersTbody tr:has(> td[colspan]),
+  .page-users tbody tr.mobile-empty-row,
+  .page-users tbody tr:has(> td[colspan]),
+  .au-table tbody tr.mobile-empty-row,
+  .au-table tbody tr:has(> td[colspan]) {
+    display: block !important;
+    grid-template-columns: none !important;
+    padding: 1.5rem 1rem !important;
+    text-align: center !important;
+  }
+  #usersTbody tr.mobile-empty-row > td,
+  #usersTbody tr:has(> td[colspan]) > td,
+  .page-users tbody tr.mobile-empty-row > td,
+  .page-users tbody tr:has(> td[colspan]) > td,
+  .au-table tbody tr.mobile-empty-row > td,
+  .au-table tbody tr:has(> td[colspan]) > td {
+    display: flex !important;
+    flex-direction: column !important;
+    grid-column: 1 / -1 !important;
+    justify-content: center !important;
+    align-items: center !important;
+    text-align: center !important;
+    width: 100% !important;
+  }
 }
 
 /* ---------- Small Phones (<= 480px) ---------- */
@@ -1524,8 +1571,11 @@
 }
 
 @media (max-width: 360px) {
-  .stat-grid {
-    grid-template-columns: 1fr;
+  .stat-grid,
+  .dash-cards,
+  .page-sales .stat-grid,
+  .page-sales .stat-grid-5 {
+    grid-template-columns: 1fr !important;
   }
   .page-header .actions .btn {
     flex: 1 1 100%;

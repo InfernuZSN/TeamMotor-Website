@@ -43,7 +43,26 @@ router.post('/login', loginLimiter, wrap(async (req, res) => {
 }));
 
 async function verifyGoogleToken({ accessToken, idToken }) {
+  if (!accessToken && !idToken) {
+    throw bad('Google access token or ID token is required.');
+  }
+  if (!config.googleClientId) {
+    throw new HttpError(503, 'Google sign-in is not configured.');
+  }
   if (accessToken) {
+    if (typeof accessToken !== 'string') throw bad('Invalid Google access token.');
+    let tokenRes;
+    try {
+      tokenRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`);
+    } catch (err) {
+      throw new HttpError(502, 'Could not reach Google verification servers.');
+    }
+    if (!tokenRes.ok) throw new HttpError(401, 'Invalid or expired Google authentication token.');
+    const tokenInfo = await tokenRes.json();
+    if (tokenInfo.aud !== config.googleClientId && tokenInfo.azp !== config.googleClientId) {
+      throw new HttpError(401, 'Google token was issued for a different client ID.');
+    }
+
     let res;
     try {
       res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
@@ -55,7 +74,9 @@ async function verifyGoogleToken({ accessToken, idToken }) {
     if (!res.ok) throw new HttpError(401, 'Invalid or expired Google authentication token.');
     const info = await res.json();
     if (!info.email) throw new HttpError(400, 'Google account did not provide an email address.');
-    if (info.email_verified === false) throw new HttpError(403, 'Google email address is not verified.');
+    if (info.email_verified !== true && info.email_verified !== 'true') {
+      throw new HttpError(403, 'Google email address is not verified.');
+    }
     return {
       email: String(info.email).trim().toLowerCase(),
       name: info.name || '',
@@ -64,6 +85,7 @@ async function verifyGoogleToken({ accessToken, idToken }) {
     };
   }
   if (idToken) {
+    if (typeof idToken !== 'string') throw bad('Invalid Google ID token.');
     let res;
     try {
       res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
@@ -72,11 +94,11 @@ async function verifyGoogleToken({ accessToken, idToken }) {
     }
     if (!res.ok) throw new HttpError(401, 'Invalid or expired Google ID token.');
     const info = await res.json();
-    if (config.googleClientId && info.aud !== config.googleClientId) {
+    if (info.aud !== config.googleClientId) {
       throw new HttpError(401, 'Google token was issued for a different client ID.');
     }
     if (!info.email) throw new HttpError(400, 'Google account did not provide an email address.');
-    if (info.email_verified === 'false' || info.email_verified === false) {
+    if (info.email_verified !== true && info.email_verified !== 'true') {
       throw new HttpError(403, 'Google email address is not verified.');
     }
     return {

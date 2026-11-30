@@ -46,6 +46,8 @@ const MOTO_BRANDS = {
   Suzuki: ['Burgman Street', 'Raider R150', 'Skydrive']
 };
 
+const SAFE_DATA_IMAGE_RE = /^data:image\/[a-z+.-]+;base64,[A-Za-z0-9+\/=]+$/;
+
 /* ---------- Utils: small helpers shared by every page ---------- */
 const Utils = {
   formatPHP(amount) {
@@ -179,14 +181,14 @@ const Utils = {
   },
   productImage(p) {
     if (!p) return '';
-    if (/^data:image\//.test(p.image || '')) return p.image;
-    if (/^data:image\//.test(p.thumbnail || '')) return p.thumbnail;
+    if (SAFE_DATA_IMAGE_RE.test(p.image || '')) return p.image;
+    if (SAFE_DATA_IMAGE_RE.test(p.thumbnail || '')) return p.thumbnail;
     return '';
   },
   productThumbnail(p) {
     if (!p) return '';
-    if (/^data:image\//.test(p.thumbnail || '')) return p.thumbnail;
-    if (/^data:image\//.test(p.image || '')) return p.image;
+    if (SAFE_DATA_IMAGE_RE.test(p.thumbnail || '')) return p.thumbnail;
+    if (SAFE_DATA_IMAGE_RE.test(p.image || '')) return p.image;
     return '';
   },
   showThumbPopover(targetEl) {
@@ -208,9 +210,9 @@ const Utils = {
     }
 
     popover.innerHTML =
-      '<div class="popover-media thumb-' + product.category + '">' +
+      '<div class="popover-media thumb-' + Utils.escapeHtml(product.category) + '">' +
         (thumbSrc
-          ? '<img src="' + thumbSrc + '" alt="' + Utils.escapeHtml(product.name) + '">'
+          ? '<img src="' + Utils.escapeHtml(thumbSrc) + '" alt="' + Utils.escapeHtml(product.name) + '">'
           : '<div class="popover-fallback"><svg viewBox="0 0 24 24" style="stroke:currentColor;fill:none;">' + Utils.categoryIcon(product.category) + '</svg><span>' + Utils.escapeHtml(brand) + '</span><span style="font-size:.65rem;color:var(--steel);">(No custom photo)</span></div>') +
       '</div>' +
       '<div class="popover-title" title="' + Utils.escapeHtml(product.name) + '">' + Utils.escapeHtml(product.name) + '</div>' +
@@ -373,16 +375,24 @@ const Utils = {
     }
     return formatted + badge + note;
   },
+  manilaDateStr(val) {
+    if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) {
+      return val.trim();
+    }
+    const dt = val instanceof Date ? val : (val ? new Date(val) : new Date());
+    const valid = !isNaN(dt.getTime()) ? dt : new Date();
+    return valid.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+  },
   txnBatchExpiry(txn, product) {
     if (!txn) return null;
-    if (txn.expirationDate) return String(txn.expirationDate).slice(0, 10);
+    if (txn.expirationDate) return Utils.manilaDateStr(txn.expirationDate);
     if (txn.type === 'Stock In' && product) {
       if (Number(product.shelfLifeDuration) > 0) {
-        const baseDate = txn.date ? String(txn.date).slice(0, 10) : Utils.todayStr();
+        const baseDate = txn.date ? Utils.manilaDateStr(txn.date) : Utils.manilaDateStr();
         return Utils.calculateWarrantyExpiry(baseDate, product.shelfLifeDuration, product.shelfLifeUnit || 'days');
       }
       if (product.expirationDate && (txn.reference === 'Initial stock' || /initial stock/i.test(txn.notes || ''))) {
-        return String(product.expirationDate).slice(0, 10);
+        return Utils.manilaDateStr(product.expirationDate);
       }
     }
     return null;
@@ -487,9 +497,21 @@ const Utils = {
   async withBusy(btn, fn) {
     if (btn && btn.dataset.busy === '1') return;
     const old = btn ? btn.innerHTML : '';
-    if (btn) { btn.dataset.busy = '1'; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Working...'; }
+    let busyHtml = '';
+    if (btn) {
+      btn.dataset.busy = '1';
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span> Working...';
+      busyHtml = btn.innerHTML;
+    }
     try { return await fn(); }
-    finally { if (btn) { btn.disabled = false; btn.innerHTML = old; delete btn.dataset.busy; } }
+    finally {
+      if (btn) {
+        if (btn.dataset.keepDisabled !== '1') btn.disabled = false;
+        if (btn.innerHTML === busyHtml) btn.innerHTML = old;
+        delete btn.dataset.busy;
+      }
+    }
   },
   exportToCSV(filename, headers, rows) {
     function esc(val) {
@@ -620,17 +642,27 @@ const Store = (function () {
     return copy;
   }
 
-  function writeCache(d, ts) {
-    const stamp = String(ts || Date.now());
+  function writeCache(d, stampTime) {
+    const shouldStamp = !!stampTime;
+    const stamp = shouldStamp ? String(typeof stampTime === 'number' ? stampTime : Date.now()) : null;
     try {
       window.sessionStorage.setItem(CACHE_KEY, JSON.stringify(d));
-      window.sessionStorage.setItem(CACHE_TIME_KEY, stamp);
+      if (shouldStamp) window.sessionStorage.setItem(CACHE_TIME_KEY, stamp);
     } catch (e) {
       try {
         window.sessionStorage.setItem(CACHE_KEY, JSON.stringify(stripHeavyImages(d)));
-        window.sessionStorage.setItem(CACHE_TIME_KEY, stamp);
+        if (shouldStamp) window.sessionStorage.setItem(CACHE_TIME_KEY, stamp);
       } catch (_) {}
     }
+  }
+
+  function sameSessionUser(me) {
+    if (!me || typeof me !== 'object') return false;
+    const cur = Api.getUser();
+    if (!cur) return false;
+    if (cur.id && me.id) return cur.id === me.id;
+    if (cur.username && me.username) return cur.username === me.username;
+    return false;
   }
 
   function sanitizePayload(d) {
@@ -660,15 +692,28 @@ const Store = (function () {
     if (initialStr) {
       const parsed = JSON.parse(initialStr);
       if (parsed && typeof parsed === 'object') {
-        data = sanitizePayload(parsed);
-        loaded = true;
-        if (parsed.me) Api.setUser(parsed.me);
+        const curUser = Api.getUser();
+        if (!curUser || !parsed.me || sameSessionUser(parsed.me)) {
+          data = sanitizePayload(parsed);
+          loaded = true;
+          if (parsed.me && sameSessionUser(parsed.me)) Api.setUser(parsed.me);
+        }
       }
     }
   } catch (e) {}
 
   function invalidate() {
     try { window.sessionStorage.removeItem(CACHE_TIME_KEY); } catch (e) {}
+  }
+
+  function clear() {
+    data = {};
+    loaded = false;
+    inflight = null;
+    try {
+      window.sessionStorage.removeItem(CACHE_KEY);
+      window.sessionStorage.removeItem(CACHE_TIME_KEY);
+    } catch (e) {}
   }
 
   function fetchBootstrap(notifyOnlyIfChanged) {
@@ -679,7 +724,7 @@ const Store = (function () {
         const changed = !loaded || payloadChanged(data, d);
         data = d;
         loaded = true;
-        writeCache(d);
+        writeCache(d, true);
         if (d.me) Api.setUser(d.me);
         if (!notifyOnlyIfChanged || changed) {
           try { window.dispatchEvent(new CustomEvent('store:refreshed')); } catch (e) {}
@@ -701,9 +746,12 @@ const Store = (function () {
           if (cachedStr) {
             const d = sanitizePayload(JSON.parse(cachedStr));
             if (d && typeof d === 'object') {
-              data = d;
-              loaded = true;
-              if (d.me) Api.setUser(d.me);
+              const curUser = Api.getUser();
+              if (!curUser || !d.me || sameSessionUser(d.me)) {
+                data = d;
+                loaded = true;
+                if (d.me && sameSessionUser(d.me)) Api.setUser(d.me);
+              }
             }
           }
         }
@@ -738,7 +786,7 @@ const Store = (function () {
 
   function set(key, value) {
     data[key] = value;
-    writeCache(data);
+    writeCache(data, false);
     return value;
   }
 
@@ -780,6 +828,7 @@ const Store = (function () {
     hydrate: hydrate,
     refresh: function () { return hydrate(true); },
     invalidate: invalidate,
+    clear: clear,
     isLoaded: function () { return loaded; }
   };
 })();

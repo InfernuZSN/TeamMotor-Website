@@ -3,6 +3,12 @@ const { nextId } = require('../utils/counters');
 const { bad, notFound, conflict } = require('../utils/errors');
 const { calculateWarrantyExpiry, today, manilaDate } = require('../utils/dates');
 
+function asId(val, label) {
+  if (val === undefined || val === null || val === '') return '';
+  if (typeof val !== 'string' && typeof val !== 'number') throw bad('Invalid ' + label + '.');
+  return String(val).trim();
+}
+
 function compareBatchesFefo(a, b) {
   if (a.expirationDate && b.expirationDate) {
     const cmp = String(a.expirationDate).localeCompare(String(b.expirationDate));
@@ -23,19 +29,48 @@ function computeActiveBatches(product, txns) {
     return String(a.id || '').localeCompare(String(b.id || ''));
   });
 
+  const hasExplicitStockInExp = ordered.some(x => x.type === 'Stock In' && Boolean(x.expirationDate));
+  const stockInCount = ordered.filter(x => x.type === 'Stock In').length;
+
   const batches = [];
   for (const t of ordered) {
     let exp = t.expirationDate ? String(t.expirationDate).slice(0, 10) : null;
     if (!exp && t.type === 'Stock In' && product && product.shelfLifeDuration > 0) {
       exp = calculateWarrantyExpiry(manilaDate(t.date), product.shelfLifeDuration, product.shelfLifeUnit || 'days');
-    } else if (!exp && (t.reference === 'Initial stock' || /initial stock/i.test(t.notes || '')) && product && product.expirationDate) {
+    } else if (
+      !exp &&
+      !hasExplicitStockInExp &&
+      stockInCount === 1 &&
+      (t.reference === 'Initial stock' || /initial stock/i.test(t.notes || '')) &&
+      product && product.expirationDate
+    ) {
       exp = String(product.expirationDate).slice(0, 10);
     }
 
     const qty = Number(t.quantity) || 0;
     if (qty > 0) {
+      if (t.type === 'Void Restock' && !exp) {
+        const expiring = batches.filter(b => b.expirationDate).sort(compareBatchesFefo);
+        if (expiring.length > 0) {
+          let toRestore = qty;
+          for (const b of expiring) {
+            if (toRestore <= 0) break;
+            const deficit = Math.max(0, b.initialQty - b.remainingQty);
+            if (deficit > 0) {
+              const add = Math.min(deficit, toRestore);
+              b.remainingQty += add;
+              toRestore -= add;
+            }
+          }
+          if (toRestore > 0) {
+            expiring[0].remainingQty += toRestore;
+          }
+          continue;
+        }
+      }
       if (t.type !== 'Stock In') {
-        const existing = batches.find(b => (b.expirationDate || null) === (exp || null));
+        const matching = batches.filter(b => (b.expirationDate || null) === (exp || null));
+        const existing = matching.find(b => b.remainingQty < b.initialQty) || matching[0];
         if (existing) {
           existing.remainingQty += qty;
           continue;
@@ -74,12 +109,12 @@ function computeActiveBatches(product, txns) {
 }
 
 function resolveEarliestBatchExpiry(product, txns) {
+  if (product && Number(product.stock) <= 0) return null;
   const batches = computeActiveBatches(product, txns);
   const activeWithExp = batches.filter(b => b.remainingQty > 0 && b.expirationDate).sort(compareBatchesFefo);
   if (activeWithExp.length > 0) return activeWithExp[0].expirationDate;
   const anyTxnHadExp = batches.some(b => Boolean(b.expirationDate));
   if (!anyTxnHadExp && product && product.stock > 0) return product.expirationDate || null;
-  if (product && product.stock <= 0) return null;
   return null;
 }
 
@@ -92,40 +127,78 @@ function resolveEarliestBatchExpiry(product, txns) {
 
    opts: { productId, delta (signed int), type, user (display name), reference, reason, notes, supplierId, date, expirationDate, session } */
 async function changeStock(opts) {
+  const productId = asId(opts.productId, 'productId');
+  if (!productId) throw bad('Product ID is required.');
+  const supplierId = opts.supplierId !== undefined && opts.supplierId !== null && opts.supplierId !== ''
+    ? asId(opts.supplierId, 'supplierId')
+    : null;
   const delta = Math.trunc(opts.delta);
   if (!delta) throw bad('Quantity change cannot be zero.');
-  const filter = { id: opts.productId };
+  const filter = { id: productId };
   if (delta < 0) filter.stock = { $gte: -delta };
   const now = new Date().toISOString();
   const setFields = Object.assign({ lastUpdated: now }, opts.extraSet || {});
-  const updateOpts = { new: true };
+  const updateOpts = { new: false };
   if (opts.session) updateOpts.session = opts.session;
-  const updated = await Product.findOneAndUpdate(filter, { $inc: { stock: delta }, $set: setFields }, updateOpts);
-  if (!updated) {
-    const existsQuery = Product.findOne({ id: opts.productId }).select('name stock');
+  const before = await Product.findOneAndUpdate(filter, { $inc: { stock: delta }, $set: setFields }, updateOpts);
+  if (!before) {
+    const existsQuery = Product.findOne({ id: productId }).select('name stock');
     if (opts.session) existsQuery.session(opts.session);
     const exists = await existsQuery;
-    if (!exists) throw notFound('Product ' + opts.productId + ' not found.');
+    if (!exists) throw notFound('Product ' + productId + ' not found.');
     throw bad('Insufficient stock for ' + exists.name + ' (only ' + exists.stock + ' available).');
   }
+  const beforePlain = before.toJSON ? before.toJSON() : Object.assign({}, before);
+  const updated = Object.assign({}, beforePlain, setFields, { stock: beforePlain.stock + delta });
+  let createdTxnId = null;
   try {
     const txnDoc = {
       id: await nextId('TRX', 4, undefined, opts.session),
       productId: updated.id, productName: updated.name, type: opts.type,
-      quantity: delta, previousStock: updated.stock - delta, newStock: updated.stock,
+      quantity: delta, previousStock: beforePlain.stock, newStock: updated.stock,
       date: opts.date || now, created_at: now, user: opts.user || '',
-      supplierId: opts.supplierId || null, reference: opts.reference || null,
+      supplierId: supplierId || null, reference: opts.reference || null,
       reason: opts.reason || null, notes: opts.notes || '',
       expirationDate: opts.expirationDate || null
     };
     const txn = opts.session
       ? (await InventoryTransaction.create([txnDoc], { session: opts.session }))[0]
       : await InventoryTransaction.create(txnDoc);
+    createdTxnId = txn.id;
+
+    const txnsQuery = InventoryTransaction.find({ productId: updated.id }).sort({ date: 1, id: 1 }).lean();
+    if (opts.session) txnsQuery.session(opts.session);
+    const allTxns = await txnsQuery;
+    const nextEarliest = resolveEarliestBatchExpiry(updated, allTxns);
+    if ((nextEarliest || null) !== (updated.expirationDate || null)) {
+      const expUpdateOpts = opts.session ? { session: opts.session } : {};
+      await Product.updateOne({ id: updated.id }, { $set: { expirationDate: nextEarliest } }, expUpdateOpts);
+      updated.expirationDate = nextEarliest;
+    }
+
     return { product: updated, txn };
   } catch (err) {
     if (!opts.session) {
+      if (createdTxnId) {
+        try {
+          await InventoryTransaction.deleteOne({ id: createdTxnId });
+        } catch (rbTxnErr) {
+          console.error('[changeStock] txn rollback failed for', createdTxnId, rbTxnErr.message);
+        }
+      }
       try {
-        await Product.updateOne({ id: updated.id }, { $inc: { stock: -delta } });
+        const rollbackSet = {};
+        const rollbackUnset = {};
+        const keysToRestore = new Set(Object.keys(setFields));
+        keysToRestore.add('expirationDate');
+        for (const k of keysToRestore) {
+          if (beforePlain[k] === undefined) rollbackUnset[k] = 1;
+          else rollbackSet[k] = beforePlain[k];
+        }
+        const rbUpdate = { $inc: { stock: -delta } };
+        if (Object.keys(rollbackSet).length) rbUpdate.$set = rollbackSet;
+        if (Object.keys(rollbackUnset).length) rbUpdate.$unset = rollbackUnset;
+        await Product.updateOne({ id: updated.id }, rbUpdate);
       } catch (rbErr) {
         console.error('[changeStock] rollback failed for', updated.id, rbErr.message);
       }
@@ -137,9 +210,11 @@ async function changeStock(opts) {
 /* Atomically set a product's stock to a counted quantity using compare-and-set on expectedStock (when provided)
    or an atomic findOneAndUpdate so concurrent sales cannot cause a stale delta calculation. */
 async function adjustStock(opts) {
+  const productId = asId(opts.productId, 'productId');
+  if (!productId) throw bad('Product ID is required.');
   const newQty = Math.trunc(Number(opts.newQuantity));
   if (!Number.isInteger(newQty) || newQty < 0) throw bad('New quantity must be a whole number, 0 or more.');
-  const filter = { id: opts.productId };
+  const filter = { id: productId };
   if (opts.expectedStock !== undefined && opts.expectedStock !== null && opts.expectedStock !== '') {
     const exp = Math.trunc(Number(opts.expectedStock));
     if (Number.isInteger(exp) && exp >= 0) filter.stock = exp;
@@ -151,8 +226,8 @@ async function adjustStock(opts) {
     { new: false }
   );
   if (!before) {
-    const exists = await Product.findOne({ id: opts.productId }).select('name stock');
-    if (!exists) throw notFound('Product ' + opts.productId + ' not found.');
+    const exists = await Product.findOne({ id: productId }).select('name stock');
+    if (!exists) throw notFound('Product ' + productId + ' not found.');
     throw conflict('Stock for ' + exists.name + ' changed concurrently (currently ' + exists.stock + '). Please refresh and recount before adjusting.');
   }
   const delta = newQty - before.stock;
@@ -160,6 +235,7 @@ async function adjustStock(opts) {
     throw bad('The new quantity equals the current stock — nothing to adjust.');
   }
   const updated = Object.assign(before.toJSON ? before.toJSON() : Object.assign({}, before), { stock: newQty, lastUpdated: now });
+  let createdTxnId = null;
   try {
     const prevTxns = await InventoryTransaction.find({ productId: before.id }).sort({ date: 1, id: 1 }).lean();
     let effectiveBatchExpiry = null;
@@ -186,6 +262,7 @@ async function adjustStock(opts) {
       notes: 'Adjusted ' + before.stock + ' \u2192 ' + newQty + (effectiveBatchExpiry ? ' (Batch exp: ' + effectiveBatchExpiry + ')' : '') + '. ' + (opts.reason || ''),
       expirationDate: effectiveBatchExpiry || null
     });
+    createdTxnId = txn.id;
 
     const nextEarliest = resolveEarliestBatchExpiry(updated, prevTxns.concat([txn.toJSON ? txn.toJSON() : txn]));
     if ((nextEarliest || null) !== (updated.expirationDate || null)) {
@@ -195,8 +272,17 @@ async function adjustStock(opts) {
 
     return { product: updated, txn, delta };
   } catch (err) {
+    if (createdTxnId) {
+      try {
+        await InventoryTransaction.deleteOne({ id: createdTxnId });
+      } catch (rbTxnErr) {
+        console.error('[adjustStock] txn rollback failed for', createdTxnId, rbTxnErr.message);
+      }
+    }
     try {
-      await Product.updateOne({ id: before.id, stock: newQty }, { $set: { stock: before.stock } });
+      const rbSet = { stock: before.stock };
+      if (before.lastUpdated !== undefined) rbSet.lastUpdated = before.lastUpdated;
+      await Product.updateOne({ id: before.id, stock: newQty }, { $set: rbSet });
     } catch (rbErr) {
       console.error('[adjustStock] rollback failed for', before.id, rbErr.message);
     }
