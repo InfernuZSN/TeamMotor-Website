@@ -1282,14 +1282,17 @@ test('Role-Based User Guide & System Navigation Modal: book icon button next to 
   assert.strictEqual(adminTopics[0].title, 'Getting Started & Administrator Responsibilities', 'Admin Topic 1 must be Getting Started & Administrator Responsibilities');
 
   const staffSerialized = JSON.stringify(staffTopics);
-  ['Void Sale', 'Adjust Stock', 'Manage Users'].forEach(keyword => {
+  ['Adjust Stock', 'Manage Users'].forEach(keyword => {
     assert.ok(!staffSerialized.includes(keyword), 'Staff view must strictly exclude Admin-only keyword: ' + keyword);
   });
+  assert.ok(staffSerialized.includes('Void Sale'), 'Staff view must include Sales Reversals & Void Sale topic');
 
   const adminSerialized = JSON.stringify(adminTopics);
   ['Void Sale', 'Adjust Stock', 'Manage Users'].forEach(keyword => {
     assert.ok(adminSerialized.includes(keyword), 'Admin view must include administrative keyword: ' + keyword);
   });
+  assert.ok(staffSerialized.includes('Login Protection & Password Lockout Policy') && staffSerialized.includes('1-minute') && staffSerialized.includes('10-minute') && staffSerialized.includes('1-hour') && staffSerialized.includes('Permanent Account Lock'), 'Staff User Guide must document progressive login lockout rules');
+  assert.ok(adminSerialized.includes('Locking & Unlocking Staff Accounts (Password Lockout)') && adminSerialized.includes('Padlock Button') && adminSerialized.includes('Admin-Only Security Alerts'), 'Admin User Guide must document Staff lockout management, padlock control, and Admin-only bell alerts');
 });
 
 test('Staff Shift Clock-In Constraint: blocks off-duty Staff from Inventory, POS, Sales, Customers, and Warranty across UI, direct URLs, and API routes', () => {
@@ -1772,4 +1775,328 @@ test('Audit Remediation: FEFO expiry, warranty safety, XSS/NoSQL hardening, cach
   assert.ok(respCss.includes('.page-sales #tab-overview td:nth-child(2)'), 'responsive.css must re-enable Sales Date column on mobile');
   assert.ok(respCss.includes('overflow-x: clip;'), 'responsive.css must use overflow-x: clip for mobile sticky positioning');
   assert.ok(posCss.includes('@media print') && posCss.includes('overflow: visible !important'), 'pos.css must allow full receipt printing without viewport clipping');
+});
+
+/* ------------------------------------------------------------------------------
+   64. STAFF PERMISSION FOR SALES VOID / CANCEL / REFUND
+   ------------------------------------------------------------------------------ */
+test('Sales Void / Cancel / Refund: permitted for clocked-in Staff and Admin in UI and API route', () => {
+  const salesRouteJs = fs.readFileSync(resolveRoot('server/src/routes/sales.js'), 'utf8');
+  assert.ok(!salesRouteJs.includes("router.post('/:id/void', adminOnly"), 'POST /sales/:id/void must not be restricted to adminOnly');
+  assert.ok(salesRouteJs.includes("router.post('/:id/void', wrap("), 'POST /sales/:id/void must allow clocked-in Staff and Admin');
+
+  const serverAppJs = fs.readFileSync(resolveRoot('server/src/app.js'), 'utf8');
+  assert.ok(serverAppJs.includes("api.use('/sales', requireActiveShift"), '/sales route must still require active shift for Staff');
+
+  const salesJs = fs.readFileSync(resolveRoot('public/js/sales.js'), 'utf8');
+  assert.ok(!salesJs.includes("Only an Admin can void, cancel or refund a sale"), 'sales.js must not block Staff from voiding, cancelling, or refunding');
+});
+
+/* ------------------------------------------------------------------------------
+   65. STAFF PROGRESSIVE LOGIN LOCKOUT, 1-HOUR RESET, ADMIN POPUP & MANUAL LOCK/UNLOCK
+   ------------------------------------------------------------------------------ */
+test('Login Lockout Policy: Staff progressive cooldowns (4->1m, 2->10m, 2->1h, 1->permanent), 1h reset, Admin unlimited retries, and manual padlock lock/unlock', () => {
+  const {
+    evaluateStaffLockout,
+    recordStaffLoginFailure,
+    clearLoginLockout
+  } = require('../src/utils/lockout');
+
+  const MIN = 60 * 1000;
+  const HR = 60 * MIN;
+  let t = Date.UTC(2026, 11, 1, 12, 0, 0);
+
+  const staff = {
+    id: 'USR-002', username: 'staff1', role: 'Staff', status: 'Active',
+    isLocked: false, lockedReason: null, lockedAt: null, lockUntil: null,
+    failedLoginAttempts: 0, lockoutStage: 0, lastFailedLoginAt: null, tokenVersion: 0
+  };
+
+  // Stage 0: 4 failed tries -> 1-minute cooldown
+  assert.strictEqual(recordStaffLoginFailure(staff, t).attemptsRemaining, 3);
+  assert.strictEqual(recordStaffLoginFailure(staff, t + 1000).attemptsRemaining, 2);
+  assert.strictEqual(recordStaffLoginFailure(staff, t + 2000).attemptsRemaining, 1);
+  const cd1 = recordStaffLoginFailure(staff, t + 3000);
+  assert.strictEqual(cd1.outcome, 'cooldown');
+  assert.strictEqual(cd1.cooldownMs, 1 * MIN);
+  assert.strictEqual(cd1.nextStageTries, 2);
+
+  // Blocked during the 1-minute cooldown
+  assert.strictEqual(evaluateStaffLockout(staff, t + 30 * 1000).state, 'cooldown');
+
+  // After 1 minute -> Stage 1: 2 more tries -> 10-minute cooldown
+  t += 3000 + 1 * MIN + 1000;
+  assert.strictEqual(evaluateStaffLockout(staff, t).state, 'ok');
+  assert.strictEqual(recordStaffLoginFailure(staff, t).attemptsRemaining, 1);
+  const cd2 = recordStaffLoginFailure(staff, t + 1000);
+  assert.strictEqual(cd2.outcome, 'cooldown');
+  assert.strictEqual(cd2.cooldownMs, 10 * MIN);
+  assert.strictEqual(cd2.nextStageTries, 2);
+
+  // Verify 1-hour inactivity reset AFTER 10-minute cooldown ends resets back to 4 fresh tries
+  const staffReset = Object.assign({}, staff);
+  const after10mPlus1h = t + 1000 + 10 * MIN + HR + 1000;
+  const evalReset = evaluateStaffLockout(staffReset, after10mPlus1h);
+  assert.strictEqual(evalReset.state, 'ok');
+  assert.strictEqual(evalReset.resetNeeded, true);
+  assert.strictEqual(evalReset.attemptsRemaining, 4);
+  const freshFail = recordStaffLoginFailure(staffReset, after10mPlus1h);
+  assert.strictEqual(freshFail.outcome, 'failed');
+  assert.strictEqual(freshFail.attemptsRemaining, 3, 'after 1h inactivity, Staff must get 4 fresh tries again');
+
+  // Continue without waiting 1h after 10-minute cooldown -> Stage 2: 2 more tries -> 1-hour cooldown
+  t += 1000 + 10 * MIN + 1000;
+  assert.strictEqual(recordStaffLoginFailure(staff, t).attemptsRemaining, 1);
+  const cd3 = recordStaffLoginFailure(staff, t + 1000);
+  assert.strictEqual(cd3.outcome, 'cooldown');
+  assert.strictEqual(cd3.cooldownMs, 1 * HR);
+  assert.strictEqual(cd3.nextStageTries, 1);
+
+  // After 1-hour cooldown -> Stage 3: 1 final try -> permanent lock
+  t += 1000 + 1 * HR + 1000;
+  const perm = recordStaffLoginFailure(staff, t);
+  assert.strictEqual(perm.outcome, 'locked');
+  assert.strictEqual(perm.newlyLocked, true);
+  assert.strictEqual(staff.isLocked, true);
+  assert.strictEqual(staff.lockedReason, 'auto');
+  assert.strictEqual(staff.tokenVersion, 1);
+
+  // 1-hour inactivity reset MUST NOT clear a permanent lock
+  assert.strictEqual(evaluateStaffLockout(staff, t + 24 * HR).state, 'locked');
+
+  // Admin unlock resets everything
+  clearLoginLockout(staff);
+  assert.strictEqual(staff.isLocked, false);
+  assert.strictEqual(staff.lockoutStage, 0);
+  assert.strictEqual(staff.failedLoginAttempts, 0);
+  assert.strictEqual(evaluateStaffLockout(staff, t + 24 * HR).attemptsRemaining, 4);
+
+  // Admin accounts never have cooldown or lockout
+  const admin = { id: 'USR-001', username: 'admin', role: 'Admin', isLocked: true };
+  assert.strictEqual(evaluateStaffLockout(admin, t).state, 'ok');
+
+  // Verify backend & frontend wiring
+  const authRouteJs = fs.readFileSync(resolveRoot('server/src/routes/auth.js'), 'utf8');
+  assert.ok(authRouteJs.includes("router.post('/login-status'"), 'auth.js must expose /login-status for per-account UI sync');
+  assert.ok(authRouteJs.includes("code: 'ADMIN_WRONG_PASSWORD'") && authRouteJs.includes('suggestForgotPassword: true'), 'auth.js must return Forgot Password suggestion for Admin wrong password');
+  assert.ok(authRouteJs.includes("type: 'account-locked'") && authRouteJs.includes("type: 'account-cooldown'") && authRouteJs.includes("targetRole: 'Admin'"), 'auth.js must emit Admin-only notifications on both Staff temporary cooldown and permanent lock');
+  assert.ok(authRouteJs.includes("provider: 'google'") && authRouteJs.includes("lockState.state === 'cooldown'") && authRouteJs.includes("lockState.state === 'locked'"), 'auth.js must block both permanently locked and temporarily cooling-down Staff on Google Sign-In & Forgot Password');
+
+  const usersRouteJs = fs.readFileSync(resolveRoot('server/src/routes/users.js'), 'utf8');
+  assert.ok(usersRouteJs.includes("router.post('/:id/lock', adminOnly") && usersRouteJs.includes("router.post('/:id/unlock', adminOnly"), 'users.js route must expose Admin-only lock/unlock endpoints');
+
+  const loginHtml = fs.readFileSync(resolveRoot('public/login.html'), 'utf8');
+  assert.ok(loginHtml.includes('id="adminWrongPwOverlay"') && loginHtml.includes('id="loginLockBanner"'), 'login.html must include Admin wrong-password modal and per-account lock banner');
+
+  const usersJs = fs.readFileSync(resolveRoot('public/js/users.js'), 'utf8');
+  assert.ok(usersJs.includes('data-toggle-lock=') && usersJs.includes("icon(locked ? 'lock' : 'unlock')"), 'users.js must render padlock lock/unlock button for Staff accounts');
+  assert.ok(usersJs.includes('isUserInCooldown') && usersJs.includes('isUserLockedOrCooling'), 'users.js must treat active temporary cooldowns as locked so Admins can unlock and reset Staff to Stage 0');
+});
+
+test('Atomic Staff Lockout: concurrent failed-login burst triggers cooldown once without lost updates', async () => {
+  const { recordStaffLoginFailureAtomic } = require('../src/utils/lockout');
+
+  const nowMs = Date.UTC(2026, 11, 1, 15, 0, 0);
+  const doc = {
+    id: 'USR-099', role: 'Staff', status: 'Active',
+    isLocked: false, lockedReason: null, lockedAt: null, lockUntil: null,
+    failedLoginAttempts: 0, lockoutStage: 0, lastFailedLoginAt: null, tokenVersion: 0
+  };
+
+  function matches(filter) {
+    if (filter.id && filter.id !== doc.id) return false;
+    if (filter.role && filter.role !== doc.role) return false;
+    if (filter.isLocked && filter.isLocked.$ne === true && doc.isLocked === true) return false;
+    if (filter.lockoutStage !== undefined && filter.lockoutStage !== doc.lockoutStage) return false;
+    if (filter.$or) {
+      const okOr = filter.$or.some(cond => {
+        if ('lockUntil' in cond) {
+          if (cond.lockUntil === null) return doc.lockUntil === null;
+          if (cond.lockUntil && cond.lockUntil.$lte) return doc.lockUntil !== null && new Date(doc.lockUntil).getTime() <= new Date(cond.lockUntil.$lte).getTime();
+          if (cond.lockUntil && cond.lockUntil.$ne === null) return doc.lockUntil !== null;
+        }
+        if ('lastFailedLoginAt' in cond) {
+          if (cond.lastFailedLoginAt === null) return doc.lastFailedLoginAt === null;
+          if (cond.lastFailedLoginAt && cond.lastFailedLoginAt.$lte) return doc.lastFailedLoginAt !== null && new Date(doc.lastFailedLoginAt).getTime() <= new Date(cond.lastFailedLoginAt.$lte).getTime();
+        }
+        if ('failedLoginAttempts' in cond && cond.failedLoginAttempts.$gt !== undefined) return doc.failedLoginAttempts > cond.failedLoginAttempts.$gt;
+        if ('lockoutStage' in cond && cond.lockoutStage.$gt !== undefined) return doc.lockoutStage > cond.lockoutStage.$gt;
+        return false;
+      });
+      if (!okOr) return false;
+    }
+    if (filter.$and) {
+      if (!filter.$and.every(sub => matches(sub))) return false;
+    }
+    return true;
+  }
+
+  const MockUser = {
+    async updateOne(filter, update) {
+      if (!matches(filter)) return { modifiedCount: 0 };
+      if (update.$set) Object.assign(doc, update.$set);
+      return { modifiedCount: 1 };
+    },
+    async findOne(filter) {
+      return matches(filter) ? Object.assign({}, doc) : null;
+    },
+    async findOneAndUpdate(filter, update) {
+      // Yield microtask to simulate interleaved concurrent async callers; actual mutation is atomic per MongoDB doc
+      await Promise.resolve();
+      if (!matches(filter)) return null;
+      if (update.$inc) {
+        Object.keys(update.$inc).forEach(k => { doc[k] = (doc[k] || 0) + update.$inc[k]; });
+      }
+      if (update.$set) Object.assign(doc, update.$set);
+      return Object.assign({}, doc);
+    }
+  };
+
+  // Fire 6 concurrent wrong-password attempts at the exact same timestamp
+  const results = await Promise.all(
+    Array.from({ length: 6 }, () => recordStaffLoginFailureAtomic(MockUser, 'USR-099', nowMs))
+  );
+
+  const failedCount = results.filter(r => r.outcome === 'failed').length;
+  const newlyCooled = results.filter(r => r.outcome === 'cooldown' && r.newlyTriggered).length;
+  const alreadyCooled = results.filter(r => r.outcome === 'cooldown' && !r.newlyTriggered).length;
+
+  assert.strictEqual(failedCount, 3, 'exactly 3 attempts must return failed before the 4th triggers cooldown');
+  assert.strictEqual(newlyCooled, 1, 'exactly 1 request must win the stage transition and emit notification');
+  assert.strictEqual(alreadyCooled, 2, 'remaining burst requests must observe active cooldown without duplicating alerts');
+  assert.strictEqual(doc.lockoutStage, 1, 'stage must advance exactly once to Stage 1');
+  assert.strictEqual(doc.failedLoginAttempts, 0, 'stage attempt counter must reset cleanly for Stage 1');
+  assert.ok(doc.lockUntil && new Date(doc.lockUntil).getTime() === nowMs + 60 * 1000, '1-minute cooldown must be set');
+});
+
+test('Dark / Light Mode: custom sun/moon toggle next to User Guide, soft charcoal dark palette, login & POS support, zero-flash boot', () => {
+  const appJs = fs.readFileSync(resolveRoot('public/js/app.js'), 'utf8');
+  const styleCss = fs.readFileSync(resolveRoot('public/css/style.css'), 'utf8');
+  const posCss = fs.readFileSync(resolveRoot('public/css/pos.css'), 'utf8');
+  const respCss = fs.readFileSync(resolveRoot('public/css/responsive.css'), 'utf8');
+  const posHtml = fs.readFileSync(resolveRoot('public/pos.html'), 'utf8');
+  const loginHtml = fs.readFileSync(resolveRoot('public/login.html'), 'utf8');
+
+  // Unique sun & moon icons + topbar placement right before #guideBtn
+  assert.ok(appJs.includes('themeMoon:') && appJs.includes('themeSun:'), 'app.js Icons must define unique themeMoon and themeSun SVGs');
+  const topbarFn = appJs.slice(appJs.indexOf('function renderTopbarActions()'), appJs.indexOf('function requireRole('));
+  const toggleIdx = topbarFn.indexOf('id="themeToggleBtn"');
+  const guideIdx = topbarFn.indexOf('id="guideBtn"');
+  assert.ok(toggleIdx > -1 && guideIdx > -1 && toggleIdx < guideIdx, 'renderTopbarActions must place #themeToggleBtn immediately before #guideBtn');
+
+  // POS header placement right before #guideBtn & Login toggle in .login-form-side
+  const posToggleIdx = posHtml.indexOf('id="themeToggleBtn"');
+  const posGuideIdx = posHtml.indexOf('id="guideBtn"');
+  assert.ok(posToggleIdx > -1 && posGuideIdx > -1 && posToggleIdx < posGuideIdx, 'pos.html must place #themeToggleBtn immediately before #guideBtn');
+  assert.ok(loginHtml.includes('class="icon-btn theme-toggle-btn login-theme-toggle" id="themeToggleBtn"'), 'login.html must include top-right dark/light toggle button');
+
+  // Zero-flash inline <head> boot hook on all 11 HTML pages
+  const htmlFiles = ['index.html', 'inventory.html', 'pos.html', 'sales.html', 'customers.html', 'warranty.html', 'users.html', 'audit.html', 'settings.html', 'profile.html', 'login.html'];
+  for (const name of htmlFiles) {
+    const html = fs.readFileSync(resolveRoot('public/' + name), 'utf8');
+    const head = html.slice(0, html.indexOf('</head>'));
+    assert.ok(head.includes("localStorage.getItem('teammotor:theme')==='dark'") && head.includes("setAttribute('data-theme','dark')"), name + ' must apply saved dark theme synchronously in <head>');
+  }
+
+  // Soft dark palette (not harsh #000 canvas/surface), white-paper thermal receipt preservation, POS tile visibility
+  const darkBlock = styleCss.slice(styleCss.indexOf('html[data-theme="dark"] {'));
+  assert.ok(darkBlock.includes('--paper: #1c212b;') && darkBlock.includes('--surface: #252c38;'), 'style.css dark mode must use soft charcoal-slate surfaces rather than pitch black');
+  assert.ok(darkBlock.includes('--ink: #edf1f7;') && darkBlock.includes('--text: #dfe5ef;'), 'style.css dark mode must keep primary text high-contrast and readable');
+  assert.ok(!darkBlock.includes('html[data-theme="dark"] a {'), 'style.css must not use high-specificity dark-mode anchor rule that overrides .nav-item');
+  assert.ok(darkBlock.includes('html[data-theme="dark"] .nav-item {\n  color: #e8e9f1;'), 'style.css dark mode must keep sidebar .nav-item text and icons white like light mode');
+  assert.ok(darkBlock.includes('html[data-theme="dark"] .receipt-preview') && darkBlock.includes('html[data-theme="dark"] #settingsPreview') && darkBlock.includes('background: #ffffff;'), 'style.css dark mode must keep thermal receipt previews (including Settings preview) black-on-white');
+  assert.ok(posCss.includes('html[data-theme="dark"] .pos-terminal') && posCss.includes('html[data-theme="dark"] .pos-terminal .pt-tile-cat'), 'pos.css must style POS dark palette and restore bright category labels on dark tiles');
+  assert.ok(respCss.includes('html[data-theme="dark"] .mobile-quick-chips .chip.active'), 'responsive.css must override mobile active quick chips in dark mode');
+
+  // Unified yellow warnings + Sales Analysis & Warranty card tone consistency
+  const dashJs = fs.readFileSync(resolveRoot('public/js/dashboard.js'), 'utf8');
+  const salesJs = fs.readFileSync(resolveRoot('public/js/sales.js'), 'utf8');
+  const warJs = fs.readFileSync(resolveRoot('public/js/warranty.js'), 'utf8');
+  const setHtml = fs.readFileSync(resolveRoot('public/settings.html'), 'utf8');
+  assert.ok(dashJs.includes("label: 'Low Stock'") && !dashJs.includes("label: 'Low Stock', value: d.low.length, sub: d.low.length ? '! At or below reorder level' : '\\u2713 All above reorder level', icon: 'alertTriangle', tone: d.low.length ? 'danger'"), 'Dashboard Low Stock card must use warn tone');
+  assert.ok(dashJs.includes("label: 'Upcoming Warranties'") && dashJs.includes("tone: d.warrantySoon.length ? 'warn' : 'ok'"), 'Dashboard Upcoming Warranties card must use warn tone');
+  assert.ok(styleCss.includes('.stat-card.tone-warn { border-top-color: var(--warn-dot); }') && styleCss.includes('.chip-count.is-warn { background: var(--warn-dot);'), 'Warning cards and chips must share the same unified yellow variable (--warn-dot)');
+  assert.ok(styleCss.includes('.stat-card.tone-danger { border-top-color: var(--danger); }') && styleCss.includes('.stat-card.tone-neutral { border-top-color: var(--ink-softer); }'), 'Danger and neutral stat cards must use consistent dashboard red and neutral dark borders globally');
+  assert.ok(salesJs.includes("label: 'Weekly Sales'") && salesJs.includes("iconName: 'sales', tone: 'ok'"), 'Sales Analysis Weekly & Monthly Sales cards must use green (ok) tone');
+  assert.ok(salesJs.includes("label: 'Total Transactions'") && salesJs.includes("iconName: 'cart', tone: 'neutral'") && salesJs.includes("label: 'Average Transaction'") && salesJs.includes("iconName: 'trendUp', tone: 'neutral'"), 'Sales Analysis Total & Average Transaction cards must use neutral tone');
+  assert.ok(warJs.includes("label: 'Claimed'") && warJs.includes("iconName: 'checkCircle', tone: 'neutral'") && warJs.includes("label: 'Voided'") && warJs.includes("iconName: 'xCircle', tone: 'neutral'"), 'Warranty Claimed and Voided cards must use neutral tone');
+  assert.ok(setHtml.includes('id="settingsPreview" class="receipt-paper"'), 'Settings receipt preview must use .receipt-paper white paper container');
+  assert.ok(styleCss.includes('.rcpt-items thead, .rcpt-items thead tr { background: transparent; }'), 'Receipt table thead/tr must clear global dark thead background in Light Mode too');
+  assert.ok(styleCss.includes('.rcpt-items thead { display: none; }') && styleCss.includes('.rcpt-items tr { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "nm nm nm" "qty pr am";'), 'On-screen receipt preview must match the 58mm thermal 2-line item layout');
+  assert.ok(styleCss.includes('.rcpt-meta { display: grid; grid-template-columns: auto 1fr;'), 'On-screen receipt metadata must stack Date/Time/Cashier vertically like thermal printout');
+  assert.ok(styleCss.includes('.eod-stat { border: 1px solid var(--border); border-top: 0.25rem solid var(--ink-softer);') && styleCss.includes('.eod-stat.is-ok { border-top-color: var(--ok); }'), "Today's sales summary cards must place accent bars on top with neutral black default for Voided/Discounts");
+  assert.ok(styleCss.includes('@keyframes tm-guide-open') && styleCss.includes('@keyframes tm-bell-ring') && styleCss.includes('html[data-theme="dark"] #guideBtn:hover') && styleCss.includes('html[data-theme="dark"] #notifBell:hover'), 'Guide and Notification buttons must include lightweight hover animations and accent colors in light and dark modes');
+  const max360Block = respCss.slice(respCss.indexOf('@media (max-width: 360px)'));
+  assert.ok(max360Block.includes('grid-template-columns: repeat(2, minmax(0, 1fr)) !important;'), 'Mobile view at <= 360px must keep info cards compact at 2 per row');
+  assert.ok(respCss.includes('.topbar-actions {\n    gap: .375rem;\n    flex-shrink: 0;') && respCss.includes('.topbar-title h1 {\n    font-size: 1.05rem;\n    margin: 0;\n    white-space: nowrap;'), 'Mobile topbar must prevent profile avatar clipping by shrinking title and spacing action icons cleanly');
+
+  // Behavioral check: ThemeManager defaults to light, toggles cleanly, persists to localStorage, and swaps moon <-> sun icons
+  const ls = new Map();
+  const attrs = {};
+  const fakeBtn = {
+    innerHTML: '',
+    title: '',
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; }
+  };
+  const docListeners = {};
+  const winListeners = {};
+  const ctx = {
+    localStorage: {
+      getItem: (k) => (ls.has(k) ? ls.get(k) : null),
+      setItem: (k, v) => ls.set(k, String(v)),
+      removeItem: (k) => ls.delete(k)
+    },
+    CustomEvent: function (t, o) { this.type = t; this.detail = o && o.detail; },
+    document: {
+      readyState: 'complete',
+      documentElement: {
+        setAttribute: (k, v) => { attrs[k] = v; },
+        classList: { add() {}, remove() {} }
+      },
+      body: { hasAttribute: () => true },
+      querySelectorAll: () => [fakeBtn],
+      querySelector: () => null,
+      getElementById: () => null,
+      addEventListener: (ev, fn) => { docListeners[ev] = fn; }
+    },
+    location: { pathname: '/login.html', search: '' },
+    Api: { getToken: () => null, getUser: () => null, clear() {} },
+    Store: { isLoaded: () => false },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    console, Date, Math, RegExp, String, Number, Array, Object, JSON
+  };
+  ctx.window = {
+    addEventListener: (ev, fn) => { winListeners[ev] = fn; },
+    dispatchEvent: () => {},
+    localStorage: ctx.localStorage,
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }
+  };
+  // Evaluate Icons + ThemeManager section safely
+  const tmEnd = appJs.indexOf('/* ---------- Session (JWT) ----------');
+  vm.runInNewContext(appJs.slice(0, tmEnd), ctx);
+
+  assert.strictEqual(ctx.window.ThemeManager.get(), 'light', 'first visit with empty localStorage must default to light mode');
+  assert.strictEqual(attrs['data-theme'], 'light');
+  assert.ok(fakeBtn.innerHTML.includes('M19.6 14.8'), 'light mode button must render custom crescent moon + stars icon');
+  assert.strictEqual(fakeBtn.attrs['aria-pressed'], 'false');
+
+  // Toggle to dark
+  ctx.window.ThemeManager.toggle();
+  assert.strictEqual(ctx.window.ThemeManager.get(), 'dark');
+  assert.strictEqual(ls.get('teammotor:theme'), 'dark');
+  assert.strictEqual(attrs['data-theme'], 'dark');
+  assert.ok(fakeBtn.innerHTML.includes('cx="12" cy="12" r="4.1"'), 'dark mode button must render custom radiant sun icon');
+  assert.strictEqual(fakeBtn.attrs['aria-pressed'], 'true');
+  assert.strictEqual(fakeBtn.title, 'Switch to Light Mode');
+
+  // Toggle back to light
+  ctx.window.ThemeManager.toggle();
+  assert.strictEqual(ctx.window.ThemeManager.get(), 'light');
+  assert.strictEqual(ls.get('teammotor:theme'), 'light');
+  assert.strictEqual(attrs['data-theme'], 'light');
+  assert.ok(fakeBtn.innerHTML.includes('M19.6 14.8'), 'returning to light mode must restore moon icon');
+  assert.strictEqual(fakeBtn.attrs['aria-pressed'], 'false');
+  assert.strictEqual(fakeBtn.title, 'Switch to Dark Mode');
 });

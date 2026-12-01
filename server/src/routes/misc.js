@@ -11,7 +11,7 @@ const { withItems, withClaims } = require('../services/serialize');
 const { warrantyStatus } = require('../utils/warranty');
 const { isValidYmd } = require('../utils/dates');
 
-const SAFE_USER_SELECT = '-_id -__v -tokenVersion -passwordHash -resetOtpHash -resetOtpExpiresAt -resetOtpAttempts -resetOtpVerified';
+const SAFE_USER_SELECT = '-_id -__v -tokenVersion -passwordHash -resetOtpHash -resetOtpExpiresAt -resetOtpAttempts -resetOtpVerified -failedLoginAttempts -lockoutStage -lastFailedLoginAt';
 
 function isValidWarrantyRecord(w) {
   if (!w) return false;

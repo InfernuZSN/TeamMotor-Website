@@ -7,11 +7,12 @@ const { nextId } = require('../utils/counters');
 const { audit, diff } = require('../utils/audit');
 const { today } = require('../utils/dates');
 const { createActivityNotification } = require('../services/notifications');
+const { clearLoginLockout } = require('../utils/lockout');
 
 const PW_RE = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
 const checkPw = (pw) => { if (!PW_RE.test(String(pw || ''))) throw bad('Password must be at least 8 characters and include a letter and a number.'); };
 const PHOTO_RE = /^data:image\/[a-z+.-]+;base64,[A-Za-z0-9+/=]+$/;
-const SAFE_USER_SELECT = '-_id -__v -tokenVersion -passwordHash -resetOtpHash -resetOtpExpiresAt -resetOtpAttempts -resetOtpVerified';
+const SAFE_USER_SELECT = '-_id -__v -tokenVersion -passwordHash -resetOtpHash -resetOtpExpiresAt -resetOtpAttempts -resetOtpVerified -failedLoginAttempts -lockoutStage -lastFailedLoginAt';
 
 function cleanStr(val, label) {
   if (val === undefined || val === null) return '';
@@ -80,7 +81,11 @@ router.put('/:id', adminOnly, wrap(async (req, res) => {
     const uname = cleanStr(b.username, 'Username').toLowerCase();
     if (uname) user.username = uname;
   }
-  if (b.role) { if (!['Admin', 'Staff'].includes(b.role)) throw bad('Invalid role.'); user.role = b.role; }
+  if (b.role) {
+    if (!['Admin', 'Staff'].includes(b.role)) throw bad('Invalid role.');
+    user.role = b.role;
+    if (user.role === 'Admin') clearLoginLockout(user);
+  }
   if (b.status) { if (!['Active', 'Inactive'].includes(b.status)) throw bad('Invalid status.'); user.status = b.status; }
   if (b.password) { checkPw(b.password); user.passwordHash = await bcrypt.hash(String(b.password), 10); user.tokenVersion = (user.tokenVersion || 0) + 1; }
   if (user.role !== beforeDoc.role || user.status !== beforeDoc.status) user.tokenVersion = (user.tokenVersion || 0) + 1;
@@ -99,6 +104,44 @@ router.put('/:id', adminOnly, wrap(async (req, res) => {
   }
   await Promise.all(postOps);
   res.json(user);
+}));
+
+router.post('/:id/lock', adminOnly, wrap(async (req, res) => {
+  const userId = String(req.params.id || '');
+  const user = await User.findOne({ id: userId }).select('+tokenVersion');
+  if (!user) throw notFound('User not found.');
+  if (user.role !== 'Staff') throw bad('Only Staff accounts can be locked or unlocked.');
+  user.isLocked = true;
+  user.lockedReason = 'manual';
+  user.lockedAt = new Date();
+  user.lockUntil = null;
+  user.tokenVersion = (user.tokenVersion || 0) + 1;
+  await user.save();
+  const [, , notification] = await Promise.all([
+    Shift.updateMany({ username: user.username, clockOut: null }, { $set: { clockOut: new Date().toISOString() } }),
+    audit(req, 'user.lock', 'user', user.id, { username: user.username, name: user.name, reason: 'manual' }),
+    createActivityNotification({
+      key: 'event:account-locked:' + user.id + ':' + Date.now(),
+      type: 'account-locked',
+      productId: user.id,
+      title: 'Staff Account Locked',
+      message: user.name + ' (' + user.username + ') was locked by ' + (req.user.name || 'Admin') + '.',
+      link: 'users.html',
+      targetRole: 'Admin'
+    }).catch(() => null)
+  ]);
+  res.json(Object.assign({}, user.toJSON(), { _notification: notification }));
+}));
+
+router.post('/:id/unlock', adminOnly, wrap(async (req, res) => {
+  const userId = String(req.params.id || '');
+  const user = await User.findOne({ id: userId });
+  if (!user) throw notFound('User not found.');
+  if (user.role !== 'Staff') throw bad('Only Staff accounts can be locked or unlocked.');
+  clearLoginLockout(user);
+  await user.save();
+  await audit(req, 'user.unlock', 'user', user.id, { username: user.username, name: user.name });
+  res.json(user.toJSON());
 }));
 
 router.delete('/:id', adminOnly, wrap(async (req, res) => {

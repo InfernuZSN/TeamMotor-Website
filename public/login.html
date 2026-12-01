@@ -3,14 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<script>(function(){try{if(localStorage.getItem('teammotor:theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
 <title>Log In — TeamMotor</title>
 <link rel="icon" type="image/png" sizes="128x128" href="img/favicon.png?v=4">
 <link rel="shortcut icon" type="image/x-icon" href="img/favicon.ico?v=4">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Poppins:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="css/style.css?v=20261130">
-<link rel="stylesheet" href="css/responsive.css?v=20261130">
+<link rel="stylesheet" href="css/style.css?v=20261202">
+<link rel="stylesheet" href="css/responsive.css?v=20261202">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body data-public>
@@ -24,6 +25,7 @@
   </div>
 
   <div class="login-form-side">
+    <button type="button" class="icon-btn theme-toggle-btn login-theme-toggle" id="themeToggleBtn" data-theme-toggle title="Switch to Dark Mode" aria-label="Switch to Dark Mode" aria-pressed="false"><svg viewBox="0 0 24 24"><g stroke-linecap="round" stroke-linejoin="round"><path d="M19.6 14.8A7.6 7.6 0 0 1 9.2 4.4a8.2 8.2 0 1 0 10.4 10.4Z"/><path d="M7.1 14.3a5.2 5.2 0 0 0 4.3 3.4" opacity="0.5"/><path d="M17.8 3.2l.68 1.92 1.92.68-1.92.68-.68 1.92-.68-1.92-1.92-.68 1.92-.68.68-1.92Z" style="fill:currentColor;stroke:none;"/><path d="M14.1 8.8l.38 1.05 1.05.38-1.05.38-.38 1.05-.38-1.05-1.05-.38 1.05-.38.38-1.05Z" style="fill:currentColor;stroke:none;opacity:0.85;"/></g></svg></button>
     <div class="login-box">
       <div class="login-brand">
         <h1>TeamMotor</h1>
@@ -32,8 +34,8 @@
 
       <form id="loginForm">
         <div class="field">
-          <label for="username">Username</label>
-          <input type="text" id="username" autocomplete="username" required>
+          <label for="username">Username or Email</label>
+          <input type="text" id="username" autocomplete="username" placeholder="Enter username or email" required>
         </div>
         <div class="field">
           <label for="password">Password</label>
@@ -44,8 +46,9 @@
             </button>
           </div>
         </div>
+        <div id="loginLockBanner" class="login-lock-banner" role="alert" hidden></div>
         <a class="login-link forgot-link" href="#">Forgot password</a>
-        <button type="submit" class="btn btn-primary btn-login">Log-in</button>
+        <button type="submit" id="loginSubmitBtn" class="btn btn-primary btn-login">Log-in</button>
       </form>
 
       <div class="divider">Or continue with</div>
@@ -53,6 +56,25 @@
 
       <div class="login-demo">
         <div class="login-demo-note">Accounts are issued by the shop administrator. Owner/Admin and Staff/Cashier permissions are enforced by the server.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Admin Incorrect Password Suggestion Modal -->
+<div class="modal-overlay" id="adminWrongPwOverlay" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="adminWrongPwTitle" style="max-width: 26rem;">
+    <div class="modal-header">
+      <h2 id="adminWrongPwTitle">Incorrect Admin Password</h2>
+      <button type="button" class="modal-close" id="adminWrongPwCloseBtn" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p class="fp-desc" style="margin-top:0;">The password you entered for this Administrator account is incorrect. You can try again anytime, or reset your password right away using the <strong>Forgot Password</strong> feature.</p>
+      <div class="modal-footer" style="padding: 1rem 0 0; margin-top: 1rem;">
+        <button type="button" class="btn btn-secondary" id="adminWrongPwTryAgainBtn">Try Again</button>
+        <button type="button" class="btn btn-primary" id="adminWrongPwForgotBtn">Use Forgot Password</button>
       </div>
     </div>
   </div>
@@ -144,7 +166,7 @@
 
 <script src="js/store.js?v=20261130"></script>
 <script src="js/analytics.js?v=20261130"></script>
-<script src="js/app.js?v=20261130"></script>
+<script src="js/app.js?v=20261201"></script>
 <script>
 Boot.ready(function () {
   // Already signed in with a still-valid token? Skip the form.
@@ -165,20 +187,230 @@ Boot.ready(function () {
     });
   });
 
+  const usernameInput = document.getElementById('username');
+  const passwordInput = document.getElementById('password');
+  const loginSubmitBtn = document.getElementById('loginSubmitBtn');
+  const loginLockBanner = document.getElementById('loginLockBanner');
+  const passwordEyeBtn = document.querySelector('[data-toggle-secret="password"]');
+  const LOCK_STORE_KEY = 'teammotor:login_locks';
+  let loginLockTick = null;
+  let unlockPollTimer = null;
+  let statusCheckTimer = null;
+  let statusCheckSeq = 0;
+  let lastCheckedIdent = '';
+  let lastCheckedAt = 0;
+
+  function normIdent(v) { return String(v || '').trim().toLowerCase(); }
+
+  function loadLocks() {
+    try {
+      const raw = localStorage.getItem(LOCK_STORE_KEY);
+      const map = raw ? JSON.parse(raw) : {};
+      return (map && typeof map === 'object') ? map : {};
+    } catch (e) { return {}; }
+  }
+  function saveLocks(map) {
+    try { localStorage.setItem(LOCK_STORE_KEY, JSON.stringify(map)); } catch (e) {}
+  }
+  function setAccountLock(identifiers, entry) {
+    const map = loadLocks();
+    (identifiers || []).forEach(function (id) {
+      const k = normIdent(id);
+      if (k) map[k] = entry;
+    });
+    saveLocks(map);
+  }
+  function clearAccountLock(identifiers) {
+    const map = loadLocks();
+    (identifiers || []).forEach(function (id) {
+      const k = normIdent(id);
+      if (k) delete map[k];
+    });
+    saveLocks(map);
+  }
+  function getAccountLock(ident) {
+    const k = normIdent(ident);
+    if (!k) return null;
+    const map = loadLocks();
+    const entry = map[k];
+    if (!entry) return null;
+    if (entry.type === 'cooldown') {
+      const until = Number(entry.lockUntilMs) || 0;
+      if (until <= Date.now()) {
+        delete map[k];
+        saveLocks(map);
+        return null;
+      }
+    }
+    return entry;
+  }
+
+  function formatCountdown(ms) {
+    const totalSecs = Math.max(1, Math.ceil(ms / 1000));
+    const hrs = Math.floor(totalSecs / 3600);
+    const mins = Math.floor((totalSecs % 3600) / 60);
+    const secs = totalSecs % 60;
+    const pad2 = function (n) { return String(n).padStart(2, '0'); };
+    if (hrs > 0) return hrs + ':' + pad2(mins) + ':' + pad2(secs);
+    return mins + ':' + pad2(secs);
+  }
+
+  function applyAccountLockUi() {
+    const ident = normIdent(usernameInput.value);
+    const entry = getAccountLock(ident);
+    if (!entry) {
+      passwordInput.disabled = false;
+      if (passwordEyeBtn) passwordEyeBtn.disabled = false;
+      delete loginSubmitBtn.dataset.keepDisabled;
+      loginSubmitBtn.disabled = false;
+      loginLockBanner.hidden = true;
+      loginLockBanner.textContent = '';
+      loginLockBanner.className = 'login-lock-banner';
+      if (loginLockTick) { clearInterval(loginLockTick); loginLockTick = null; }
+      if (unlockPollTimer) { clearInterval(unlockPollTimer); unlockPollTimer = null; }
+      return;
+    }
+
+    passwordInput.value = '';
+    passwordInput.disabled = true;
+    if (passwordEyeBtn) passwordEyeBtn.disabled = true;
+    loginSubmitBtn.dataset.keepDisabled = '1';
+    loginSubmitBtn.disabled = true;
+    loginLockBanner.hidden = false;
+
+    if (!unlockPollTimer) {
+      unlockPollTimer = setInterval(function () {
+        if (document.hidden) return;
+        const cur = usernameInput.value.trim();
+        if (cur && getAccountLock(cur)) syncServerLockStatus(cur, true, true);
+      }, 5000);
+    }
+
+    if (entry.type === 'locked') {
+      loginLockBanner.className = 'login-lock-banner is-locked';
+      loginLockBanner.textContent = entry.message || 'This staff account is locked. Please contact an administrator to unlock it.';
+      if (loginLockTick) { clearInterval(loginLockTick); loginLockTick = null; }
+      return;
+    }
+
+    const remainingMs = (Number(entry.lockUntilMs) || 0) - Date.now();
+    if (remainingMs <= 0) {
+      clearAccountLock([ident]);
+      applyAccountLockUi();
+      return;
+    }
+    loginLockBanner.className = 'login-lock-banner is-cooldown';
+    loginLockBanner.textContent = 'Too many failed password attempts for this account. Try again in ' + formatCountdown(remainingMs) + '.';
+    if (!loginLockTick) {
+      loginLockTick = setInterval(applyAccountLockUi, 1000);
+    }
+  }
+
+  async function syncServerLockStatus(rawIdent, notifyOnUnlock, force) {
+    const ident = normIdent(rawIdent);
+    if (!ident) { applyAccountLockUi(); return; }
+    if (!force && ident === lastCheckedIdent && (Date.now() - lastCheckedAt) < 3000) return;
+    lastCheckedIdent = ident;
+    lastCheckedAt = Date.now();
+    const hadLock = !!getAccountLock(ident);
+    const seq = ++statusCheckSeq;
+    try {
+      const st = await Api.post('/auth/login-status', { username: ident });
+      if (seq !== statusCheckSeq || normIdent(usernameInput.value) !== ident) return;
+      const ids = (st && Array.isArray(st.identifiers) && st.identifiers.length) ? st.identifiers : [ident];
+      if (st && st.locked) {
+        setAccountLock(ids, { type: 'locked', message: st.message || 'This staff account is locked. Please contact an administrator to unlock it.' });
+      } else if (st && st.cooldown && st.lockUntil) {
+        setAccountLock(ids, { type: 'cooldown', lockUntilMs: new Date(st.lockUntil).getTime(), message: st.message || '' });
+      } else {
+        clearAccountLock(ids.concat([ident]));
+        if (notifyOnUnlock && hadLock) {
+          showToast('This account has been unlocked. You can enter your password now.', 'ok');
+        }
+      }
+      applyAccountLockUi();
+    } catch (e) {
+      // Ignore transient lookup errors; authoritative check runs on submit
+    }
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    const cur = usernameInput.value.trim();
+    if (cur && getAccountLock(cur)) syncServerLockStatus(cur, true, true);
+  });
+
+  usernameInput.addEventListener('input', function () {
+    applyAccountLockUi();
+    if (statusCheckTimer) clearTimeout(statusCheckTimer);
+    const val = usernameInput.value.trim();
+    if (val) {
+      statusCheckTimer = setTimeout(function () { syncServerLockStatus(val, false, false); }, 350);
+    }
+  });
+  usernameInput.addEventListener('blur', function () {
+    if (statusCheckTimer) { clearTimeout(statusCheckTimer); statusCheckTimer = null; }
+    const val = usernameInput.value.trim();
+    if (val) syncServerLockStatus(val, false, false);
+  });
+
+  /* ---- Admin Wrong-Password Popup Modal ---- */
+  const adminWrongPwOverlay = document.getElementById('adminWrongPwOverlay');
+  let adminSuggestedEmail = '';
+  function openAdminWrongPwModal(email) {
+    adminSuggestedEmail = String(email || '').trim();
+    adminWrongPwOverlay.classList.add('open');
+    adminWrongPwOverlay.setAttribute('aria-hidden', 'false');
+  }
+  function closeAdminWrongPwModal(refocusPw) {
+    adminWrongPwOverlay.classList.remove('open');
+    adminWrongPwOverlay.setAttribute('aria-hidden', 'true');
+    if (refocusPw) passwordInput.focus();
+  }
+  document.getElementById('adminWrongPwCloseBtn').addEventListener('click', function () { closeAdminWrongPwModal(true); });
+  document.getElementById('adminWrongPwTryAgainBtn').addEventListener('click', function () { closeAdminWrongPwModal(true); });
+  document.getElementById('adminWrongPwForgotBtn').addEventListener('click', function () {
+    closeAdminWrongPwModal(false);
+    openForgotPasswordModal(adminSuggestedEmail);
+  });
+  adminWrongPwOverlay.addEventListener('click', function (e) {
+    if (e.target === adminWrongPwOverlay) closeAdminWrongPwModal(true);
+  });
+
   document.getElementById('loginForm').addEventListener('submit', async function (e) {
     e.preventDefault();
-    const username = document.getElementById('username').value.trim();
-    const password = document.getElementById('password').value;
+    const username = usernameInput.value.trim();
+    const password = passwordInput.value;
+    if (getAccountLock(username)) { applyAccountLockUi(); return; }
     if (!username || !password) { showToast('Enter your username and password.', 'danger'); return; }
-    const btn = this.querySelector('button[type="submit"]');
-    await Utils.withBusy(btn, async function () {
+    await Utils.withBusy(loginSubmitBtn, async function () {
       try {
         const res = await Api.post('/auth/login', { username: username, password: password });
+        clearAccountLock([username, res.user && res.user.username, res.user && res.user.email]);
         setSession(res.token, res.user);
         window.location.replace('index.html');
       } catch (err) {
+        const d = (err && err.data) || {};
+        passwordInput.value = '';
+        if (d.code === 'ADMIN_WRONG_PASSWORD') {
+          openAdminWrongPwModal(d.email || (username.includes('@') ? username : ''));
+          return;
+        }
+        if (d.code === 'ACCOUNT_LOCKED') {
+          const ids = (Array.isArray(d.identifiers) && d.identifiers.length) ? d.identifiers : [username];
+          setAccountLock(ids, { type: 'locked', message: err.message });
+          applyAccountLockUi();
+          showToast(err.message, 'danger');
+          return;
+        }
+        if (d.code === 'ACCOUNT_COOLDOWN' && d.lockUntil) {
+          const ids = (Array.isArray(d.identifiers) && d.identifiers.length) ? d.identifiers : [username];
+          setAccountLock(ids, { type: 'cooldown', lockUntilMs: new Date(d.lockUntil).getTime(), message: err.message });
+          applyAccountLockUi();
+          showToast(err.message, 'danger');
+          return;
+        }
         showToast(err.message, 'danger');
-        document.getElementById('password').value = '';
       }
     });
   });
@@ -244,7 +476,7 @@ Boot.ready(function () {
     }, 1000);
   }
 
-  function openForgotPasswordModal() {
+  function openForgotPasswordModal(prefillEmail) {
     fpCurrentEmail = '';
     fpVerifiedOtp = '';
     fpOtpInput.value = '';
@@ -254,7 +486,9 @@ Boot.ready(function () {
     fpMatchHint.className = 'fp-match-hint';
 
     const typedIdent = document.getElementById('username').value.trim();
-    if (typedIdent && typedIdent.includes('@')) {
+    if (prefillEmail && String(prefillEmail).includes('@')) {
+      fpEmailInput.value = String(prefillEmail).trim();
+    } else if (typedIdent && typedIdent.includes('@')) {
       fpEmailInput.value = typedIdent;
     }
 
@@ -284,6 +518,7 @@ Boot.ready(function () {
     if (e.target === fpOverlay) closeForgotPasswordModal();
   });
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && adminWrongPwOverlay.classList.contains('open')) { closeAdminWrongPwModal(true); return; }
     if (e.key === 'Escape' && fpOverlay.classList.contains('open')) closeForgotPasswordModal();
   });
 
@@ -486,6 +721,14 @@ Boot.ready(function () {
                 }, 250);
               } catch (err) {
                 console.error('[Google Auth] TeamMotor login failed:', err);
+                const d = (err && err.data) || {};
+                if (d.code === 'ACCOUNT_LOCKED' && Array.isArray(d.identifiers) && d.identifiers.length) {
+                  setAccountLock(d.identifiers, { type: 'locked', message: err.message });
+                  applyAccountLockUi();
+                } else if (d.code === 'ACCOUNT_COOLDOWN' && d.lockUntil && Array.isArray(d.identifiers) && d.identifiers.length) {
+                  setAccountLock(d.identifiers, { type: 'cooldown', lockUntilMs: new Date(d.lockUntil).getTime(), message: err.message });
+                  applyAccountLockUi();
+                }
                 showToast(err.message, 'danger');
               }
             });

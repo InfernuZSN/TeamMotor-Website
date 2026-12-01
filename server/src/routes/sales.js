@@ -1,6 +1,5 @@
 const router = require('express').Router();
 const { Sale, SaleItem, Warranty } = require('../models');
-const { adminOnly } = require('../middleware/auth');
 const { wrap, bad, notFound, conflict } = require('../utils/errors');
 const { audit } = require('../utils/audit');
 const { createSale, voidSale } = require('../services/sales');
@@ -84,8 +83,8 @@ router.post('/', wrap(async (req, res) => {
   res.status(result.duplicate ? 200 : 201).json(result);
 }));
 
-/* Void / Cancel / Refund — Admin only, reason required. Restores stock and writes reverse transactions. */
-router.post('/:id/void', adminOnly, wrap(async (req, res) => {
+/* Void / Cancel / Refund — Admin and clocked-in Staff (guarded by requireActiveShift on /api/sales), reason required. Restores stock and writes reverse transactions. */
+router.post('/:id/void', wrap(async (req, res) => {
   if (String((req.body && req.body.reason) || '').trim().length < 3) throw bad('A reason is required to void, cancel or refund a sale.');
   const result = await voidSale(req.params.id, req.body.type || 'Voided', req.body.reason, req.user);
   await audit(req, 'sale.' + result.sale.status.toLowerCase(), 'sale', result.sale.id, {

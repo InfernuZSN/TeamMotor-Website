@@ -4,8 +4,6 @@
 Boot.ready(function () {
   if (!initShell('sales')) return;
 
-  const isAdmin = (getSession() || {}).role === 'Admin';
-
   /* ---------- Sales Analysis: KPI cards (completed sales only; all figures come from the live POS data) ---------- */
   function renderKpiCards() {
     const sales = Store.get('sales', []).filter(Utils.isCountable);
@@ -19,10 +17,10 @@ Boot.ready(function () {
     const avgTotal = sales.length ? Analytics.sumTotal(sales) / sales.length : 0;
     const stats = [
       { label: "Today's Sales", value: Utils.formatCardPHP(todayTotal), title: Utils.formatPHP(todayTotal), sub: today.length + ' transaction' + (today.length === 1 ? '' : 's'), iconName: 'trendUp', tone: 'ok' },
-      { label: 'Weekly Sales', value: Utils.formatCardPHP(weekTotal), title: Utils.formatPHP(weekTotal), sub: week.length + ' transactions', iconName: 'sales', tone: 'accent' },
-      { label: 'Monthly Sales', value: Utils.formatCardPHP(monthTotal), title: Utils.formatPHP(monthTotal), sub: month.length + ' transactions', iconName: 'sales', tone: 'accent' },
-      { label: 'Total Transactions', value: sales.length >= 10000000 ? (sales.length >= 1e9 ? (sales.length / 1e9).toFixed(1) + 'B' : (sales.length / 1e6).toFixed(1) + 'M') : sales.length.toLocaleString('en-PH'), title: sales.length.toLocaleString('en-PH'), sub: 'All-time (completed sales)', iconName: 'cart', tone: 'warn' },
-      { label: 'Average Transaction', value: Utils.formatCardPHP(avgTotal), title: Utils.formatPHP(avgTotal), sub: 'Per completed sale', iconName: 'trendUp', tone: 'accent' }
+      { label: 'Weekly Sales', value: Utils.formatCardPHP(weekTotal), title: Utils.formatPHP(weekTotal), sub: week.length + ' transactions', iconName: 'sales', tone: 'ok' },
+      { label: 'Monthly Sales', value: Utils.formatCardPHP(monthTotal), title: Utils.formatPHP(monthTotal), sub: month.length + ' transactions', iconName: 'sales', tone: 'ok' },
+      { label: 'Total Transactions', value: sales.length >= 10000000 ? (sales.length >= 1e9 ? (sales.length / 1e9).toFixed(1) + 'B' : (sales.length / 1e6).toFixed(1) + 'M') : sales.length.toLocaleString('en-PH'), title: sales.length.toLocaleString('en-PH'), sub: 'All-time (completed sales)', iconName: 'cart', tone: 'neutral' },
+      { label: 'Average Transaction', value: Utils.formatCardPHP(avgTotal), title: Utils.formatPHP(avgTotal), sub: 'Per completed sale', iconName: 'trendUp', tone: 'neutral' }
     ];
     document.getElementById('salesStatGrid').className = 'stat-grid stat-grid-5';
     document.getElementById('salesStatGrid').innerHTML = stats.map(s =>
@@ -161,7 +159,7 @@ Boot.ready(function () {
         '<div style="font-weight:700;color:var(--ink);font-size:1rem;">Total ' + Utils.formatMoneyHtml(s.total) + '</div>' +
       '</div>';
     const voidBtn = document.getElementById('saleVoidBtn');
-    voidBtn.style.display = Utils.isCountable(s) ? 'inline-flex' : 'none';     // Staff see it too and get a clear 'Admin only' message; the API enforces it as well
+    voidBtn.style.display = Utils.isCountable(s) ? 'inline-flex' : 'none';
     document.getElementById('saleModalOverlay').classList.add('open');
   }
 
@@ -180,7 +178,6 @@ Boot.ready(function () {
 
   function openVoidModal() {
     if (!openSaleId) return;
-    if (!isAdmin) { showToast('Only an Admin can void, cancel or refund a sale. Please ask an Admin.', 'danger'); return; }
     const sale = Store.get('sales', []).find(function (x) { return x.id === openSaleId; });
     const voidTotalStr = sale ? (Math.abs(Number(sale.total) || 0) >= 10000000 ? Utils.formatCardPHP(sale.total) : Utils.formatPHP(sale.total)) + ' \u00b7 ' + (sale.paymentMethod || '') : '';
     document.getElementById('voidSaleTotal').textContent = voidTotalStr;
@@ -197,7 +194,6 @@ Boot.ready(function () {
     document.getElementById('voidReason').focus();
   }
   async function confirmVoid() {
-    if (!isAdmin) { document.getElementById('voidError').textContent = 'Only an Admin can void, cancel or refund a sale.'; return; }
     const reason = document.getElementById('voidReason').value.trim();
     if (!reason) { document.getElementById('voidError').textContent = 'A reason is required before this sale can be reversed.'; return; }
     if (reason.length < 3) { document.getElementById('voidError').textContent = 'Please give a clearer reason (at least 3 characters).'; return; }

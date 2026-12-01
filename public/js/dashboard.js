@@ -91,7 +91,7 @@ Boot.ready(function () {
       cards = [
         { href: 'inventory.html', label: 'Total Products', value: d.products.length, sub: d.categories.length + ' categories \u00B7 ' + d.units.toLocaleString('en-PH') + ' units in stock', icon: 'box', tone: 'neutral' },
         { view: 'stockin', label: 'Stocked Products', value: (d.unitsStocked || 0).toLocaleString('en-PH'), sub: d.unitsStocked ? '\u2713 units added ' + PERIOD_LABEL[period] : 'No stock added ' + PERIOD_LABEL[period], icon: 'stockIn', tone: d.unitsStocked ? 'ok' : 'neutral' },
-        { view: 'low', label: 'Low Stock', value: d.low.length, sub: d.low.length ? '! At or below reorder level' : '\u2713 All above reorder level', icon: 'alertTriangle', tone: d.low.length ? 'danger' : 'ok' },
+        { view: 'low', label: 'Low Stock', value: d.low.length, sub: d.low.length ? '! At or below reorder level' : '\u2713 All above reorder level', icon: 'alertTriangle', tone: d.low.length ? 'warn' : 'ok' },
         { view: 'out', label: 'Out of Stock', value: d.out.length, sub: d.out.length ? '! Needs immediate restock' : '\u2713 Nothing sold out', icon: 'xCircle', tone: d.out.length ? 'danger' : 'ok' },
         { view: 'perf', label: 'Products Sold', value: unitsSold.toLocaleString('en-PH'), sub: unitsSold ? '\u2713 units ' + PERIOD_LABEL[period] : 'No units sold ' + PERIOD_LABEL[period], icon: 'cart', tone: unitsSold ? 'ok' : 'neutral' }
       ];
@@ -101,10 +101,10 @@ Boot.ready(function () {
         { view: 'recent', label: "Today's Sales", value: Utils.formatCardPHP(todayTotal), title: Utils.formatPHP(todayTotal), sub: salesSub, icon: 'trendUp', tone: salesTone },
         { href: 'inventory.html', label: 'Total Products', value: d.products.length, sub: d.categories.length + ' categories \u00B7 ' + d.units.toLocaleString('en-PH') + ' units in stock', icon: 'box', tone: 'neutral' },
         { view: 'stockin', label: 'Stocked Products', value: (d.unitsStocked || 0).toLocaleString('en-PH'), sub: d.unitsStocked ? '\u2713 units added ' + PERIOD_LABEL[period] : 'No stock added ' + PERIOD_LABEL[period], icon: 'stockIn', tone: d.unitsStocked ? 'ok' : 'neutral' },
-        { view: 'low', label: 'Low Stock', value: d.low.length, sub: d.low.length ? '! At or below reorder level' : '\u2713 All above reorder level', icon: 'alertTriangle', tone: d.low.length ? 'danger' : 'ok' },
+        { view: 'low', label: 'Low Stock', value: d.low.length, sub: d.low.length ? '! At or below reorder level' : '\u2713 All above reorder level', icon: 'alertTriangle', tone: d.low.length ? 'warn' : 'ok' },
         { view: 'out', label: 'Out of Stock', value: d.out.length, sub: d.out.length ? '! Needs immediate restock' : '\u2713 Nothing sold out', icon: 'xCircle', tone: d.out.length ? 'danger' : 'ok' },
         { view: 'perf', label: 'Products Sold', value: unitsSold.toLocaleString('en-PH'), sub: unitsSold ? '\u2713 units ' + PERIOD_LABEL[period] : 'No units sold ' + PERIOD_LABEL[period], icon: 'cart', tone: unitsSold ? 'ok' : 'neutral' },
-        { view: 'warranty', label: 'Upcoming Warranties', value: d.warrantySoon.length, sub: d.warrantySoon.length ? '! Expiring soon' : '\u2713 None expiring soon', icon: 'shield', tone: d.warrantySoon.length ? 'danger' : 'ok' }
+        { view: 'warranty', label: 'Upcoming Warranties', value: d.warrantySoon.length, sub: d.warrantySoon.length ? '! Expiring soon' : '\u2713 None expiring soon', icon: 'shield', tone: d.warrantySoon.length ? 'warn' : 'ok' }
       ];
     }
 

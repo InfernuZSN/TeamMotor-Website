@@ -3,11 +3,19 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
 const config = require('../config');
-const { User } = require('../models');
+const { User, Shift } = require('../models');
 const { signToken, authenticate } = require('../middleware/auth');
 const { wrap, bad, HttpError } = require('../utils/errors');
 const { audit } = require('../utils/audit');
 const { sendPasswordResetOtpEmail } = require('../services/mailer');
+const { createActivityNotification } = require('../services/notifications');
+const {
+  evaluateStaffLockout,
+  recordStaffLoginFailureAtomic,
+  clearLoginLockout,
+  resetCooldownProgress,
+  formatCooldownDuration
+} = require('../utils/lockout');
 
 const PW_RE = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -18,28 +26,237 @@ const loginLimiter = rateLimit({
   message: { error: 'Too many login attempts. Try again in 15 minutes.' }
 });
 
+/* High-ceiling anti-bot limiter on /login: invisible to human Admin retries and shared counter PCs,
+   while stopping automated credential-stuffing / brute-force scripts. */
+const loginAbuseLimiter = rateLimit({
+  windowMs: 60 * 1000, max: 80, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Too many rapid login requests from this network. Please pause briefly and try again.' }
+});
+
 // Constant-time-ish: always run a bcrypt compare so response time doesn't reveal whether a user exists.
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
 
-router.post('/login', loginLimiter, wrap(async (req, res) => {
-  const ident = String(req.body.username || '').trim().toLowerCase();
-  const password = String(req.body.password || '');
+function accountIdentifiers(user) {
+  return [user && user.username, user && user.email]
+    .map(v => String(v || '').trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/* Lightweight check for login.html so switching back to (or reloading on) a Staff account in
+   cooldown/lockout immediately disables password entry for that account only. */
+router.post('/login-status', wrap(async (req, res) => {
+  const ident = String((req.body && req.body.username) || '').trim().toLowerCase();
+  if (!ident) return res.json({ locked: false, cooldown: false });
+
+  const user = await User.findOne({ $or: [{ username: ident }, { email: ident }] });
+  if (!user || user.role !== 'Staff' || user.status !== 'Active') {
+    return res.json({ locked: false, cooldown: false });
+  }
+
+  const nowMs = Date.now();
+  const status = evaluateStaffLockout(user, nowMs);
+  if (status.resetNeeded) {
+    resetCooldownProgress(user);
+    await user.save();
+  }
+  if (status.state === 'locked') {
+    return res.json({
+      locked: true,
+      cooldown: false,
+      lockedReason: status.lockedReason,
+      identifiers: accountIdentifiers(user),
+      message: 'This staff account is locked. Please contact an administrator to unlock it.'
+    });
+  }
+  if (status.state === 'cooldown') {
+    return res.json({
+      locked: false,
+      cooldown: true,
+      lockUntil: status.lockUntil,
+      remainingSeconds: status.remainingSeconds,
+      identifiers: accountIdentifiers(user),
+      message: 'Too many failed password attempts. Please wait before trying again.'
+    });
+  }
+  return res.json({ locked: false, cooldown: false, identifiers: accountIdentifiers(user) });
+}));
+
+router.post('/login', loginAbuseLimiter, wrap(async (req, res) => {
+  const ident = String((req.body && req.body.username) || '').trim().toLowerCase();
+  const password = String((req.body && req.body.password) || '');
   if (!ident || !password) throw bad('Username and password are required.');
 
-  const user = await User.findOne({ $or: [{ username: ident }, { email: ident }] }).select('+passwordHash');
-  const ok = await bcrypt.compare(password, user ? user.passwordHash : DUMMY_HASH);
-  if (!user || !ok) {
-    await audit(req, 'auth.login_failed', 'user', user ? user.id : null, { username: ident });
+  const user = await User.findOne({ $or: [{ username: ident }, { email: ident }] }).select('+passwordHash +tokenVersion');
+  if (!user) {
+    await bcrypt.compare(password, DUMMY_HASH);
+    await audit(req, 'auth.login_failed', 'user', null, { username: ident });
     throw new HttpError(401, 'Invalid username or password.');
   }
   if (user.status !== 'Active') {
     await audit(req, 'auth.login_blocked', 'user', user.id, { username: user.username, reason: 'inactive' });
     throw new HttpError(403, 'This account is inactive. Please contact an administrator.');
   }
-  user.lastLoginAt = new Date(); await user.save();
-  req.user = { id: user.id, username: user.username, name: user.name, role: user.role };
-  await audit(req, 'auth.login', 'user', user.id, { username: user.username });
-  res.json({ token: signToken(user), user: user.toJSON() });
+
+  const nowMs = Date.now();
+  if (user.role === 'Staff') {
+    const lockState = evaluateStaffLockout(user, nowMs);
+    if (lockState.resetNeeded) {
+      resetCooldownProgress(user);
+    }
+    if (lockState.state === 'locked') {
+      await audit(req, 'auth.login_blocked', 'user', user.id, { username: user.username, reason: 'locked', lockedReason: lockState.lockedReason });
+      return res.status(423).json({
+        error: 'This staff account is locked. Please contact an administrator to unlock it.',
+        code: 'ACCOUNT_LOCKED',
+        lockedReason: lockState.lockedReason,
+        identifiers: accountIdentifiers(user)
+      });
+    }
+    if (lockState.state === 'cooldown') {
+      await audit(req, 'auth.login_blocked', 'user', user.id, { username: user.username, reason: 'cooldown', remainingSeconds: lockState.remainingSeconds });
+      return res.status(429).json({
+        error: 'Too many failed password attempts. Please wait ' + formatCooldownDuration(lockState.remainingMs) + ' before trying again.',
+        code: 'ACCOUNT_COOLDOWN',
+        lockUntil: lockState.lockUntil,
+        remainingSeconds: lockState.remainingSeconds,
+        identifiers: accountIdentifiers(user)
+      });
+    }
+  }
+
+  const ok = await bcrypt.compare(password, user.passwordHash);
+  if (!ok) {
+    if (user.role === 'Admin') {
+      await audit(req, 'auth.login_failed', 'user', user.id, { username: user.username, role: 'Admin' });
+      return res.status(401).json({
+        error: 'Incorrect password for this Admin account. Would you like to use the Forgot Password feature?',
+        code: 'ADMIN_WRONG_PASSWORD',
+        suggestForgotPassword: true,
+        role: 'Admin',
+        email: user.email || ''
+      });
+    }
+
+    const failNowMs = Date.now();
+    const fail = await recordStaffLoginFailureAtomic(User, user.id, failNowMs);
+
+    if (fail.outcome === 'locked') {
+      if (fail.newlyLocked) {
+        await Promise.all([
+          Shift.updateMany({ username: user.username, clockOut: null }, { $set: { clockOut: new Date(failNowMs).toISOString() } }),
+          audit(req, 'auth.account_locked', 'user', user.id, { username: user.username, name: user.name, reason: 'auto' }),
+          createActivityNotification({
+            key: 'event:account-locked:' + user.id + ':' + failNowMs,
+            type: 'account-locked',
+            productId: user.id,
+            title: 'Staff Account Locked',
+            message: user.name + ' (' + user.username + ') was permanently locked out after repeated failed password attempts.',
+            link: 'users.html',
+            targetRole: 'Admin'
+          }).catch(e => { console.error('[notifications] account-locked failed:', e.message); return null; })
+        ]);
+      } else {
+        await audit(req, 'auth.login_blocked', 'user', user.id, { username: user.username, reason: 'locked', lockedReason: fail.lockedReason });
+      }
+      return res.status(423).json({
+        error: 'Too many failed password attempts. This staff account is now permanently locked until an administrator unlocks it.',
+        code: 'ACCOUNT_LOCKED',
+        lockedReason: fail.lockedReason || 'auto',
+        identifiers: accountIdentifiers(user)
+      });
+    }
+
+    if (fail.outcome === 'cooldown') {
+      const waitLabel = formatCooldownDuration(fail.cooldownMs);
+      if (fail.newlyTriggered) {
+        await Promise.all([
+          audit(req, 'auth.login_failed', 'user', user.id, { username: user.username, cooldownSeconds: fail.remainingSeconds, nextStage: fail.nextStage }),
+          createActivityNotification({
+            key: 'event:account-cooldown:' + user.id + ':' + failNowMs,
+            type: 'account-cooldown',
+            productId: user.id,
+            title: 'Staff Temporary Lockout',
+            message: user.name + ' (' + user.username + ') was temporarily locked out for ' + waitLabel + ' after repeated failed password attempts.',
+            link: 'users.html',
+            targetRole: 'Admin'
+          }).catch(e => { console.error('[notifications] account-cooldown failed:', e.message); return null; })
+        ]);
+      } else {
+        await audit(req, 'auth.login_blocked', 'user', user.id, { username: user.username, reason: 'cooldown', remainingSeconds: fail.remainingSeconds });
+      }
+      const nextChanceMsg = fail.nextStageTries === 1
+        ? 'After the cooldown, you will have 1 final attempt before the account is permanently locked.'
+        : 'After the cooldown, you will have ' + fail.nextStageTries + ' more attempts.';
+      return res.status(429).json({
+        error: 'Too many failed password attempts. Please wait ' + waitLabel + ' before trying again. ' + nextChanceMsg,
+        code: 'ACCOUNT_COOLDOWN',
+        lockUntil: fail.lockUntil,
+        remainingSeconds: fail.remainingSeconds,
+        nextStageTries: fail.nextStageTries,
+        identifiers: accountIdentifiers(user)
+      });
+    }
+
+    await audit(req, 'auth.login_failed', 'user', user.id, { username: user.username, attemptsRemaining: fail.attemptsRemaining });
+    return res.status(401).json({
+      error: 'Incorrect password. ' + fail.attemptsRemaining + ' ' + (fail.attemptsRemaining === 1 ? 'attempt' : 'attempts') + ' remaining before temporary cooldown.',
+      code: 'STAFF_WRONG_PASSWORD',
+      attemptsRemaining: fail.attemptsRemaining,
+      identifiers: accountIdentifiers(user)
+    });
+  }
+
+  const okNow = new Date();
+  let signedUser = user;
+  if (user.role === 'Staff') {
+    const cleared = await User.findOneAndUpdate(
+      {
+        id: user.id,
+        status: 'Active',
+        isLocked: { $ne: true },
+        $or: [{ lockUntil: null }, { lockUntil: { $lte: okNow } }]
+      },
+      {
+        $set: {
+          lastLoginAt: okNow,
+          lockUntil: null,
+          failedLoginAttempts: 0,
+          lockoutStage: 0,
+          lastFailedLoginAt: null
+        }
+      },
+      { new: true }
+    ).select('+tokenVersion');
+    if (!cleared) {
+      const latest = await User.findOne({ id: user.id });
+      const st = evaluateStaffLockout(latest, okNow.getTime());
+      if (st.state === 'locked') {
+        return res.status(423).json({
+          error: 'This staff account is locked. Please contact an administrator to unlock it.',
+          code: 'ACCOUNT_LOCKED',
+          lockedReason: st.lockedReason,
+          identifiers: accountIdentifiers(latest || user)
+        });
+      }
+      if (st.state === 'cooldown') {
+        return res.status(429).json({
+          error: 'Too many failed password attempts. Please wait ' + formatCooldownDuration(st.remainingMs) + ' before trying again.',
+          code: 'ACCOUNT_COOLDOWN',
+          lockUntil: st.lockUntil,
+          remainingSeconds: st.remainingSeconds,
+          identifiers: accountIdentifiers(latest || user)
+        });
+      }
+      throw new HttpError(403, 'This account is inactive. Please contact an administrator.');
+    }
+    signedUser = cleared;
+  } else {
+    user.lastLoginAt = okNow;
+    await user.save();
+  }
+  req.user = { id: signedUser.id, username: signedUser.username, name: signedUser.name, role: signedUser.role };
+  await audit(req, 'auth.login', 'user', signedUser.id, { username: signedUser.username });
+  res.json({ token: signToken(signedUser), user: signedUser.toJSON() });
 }));
 
 async function verifyGoogleToken({ accessToken, idToken }) {
@@ -139,7 +356,30 @@ router.post('/google', loginLimiter, wrap(async (req, res) => {
     await audit(req, 'auth.login_blocked', 'user', user.id, { username: user.username, email, reason: 'inactive', provider: 'google' });
     throw new HttpError(403, 'This account is inactive. Please contact an administrator.');
   }
+  if (user.role === 'Staff') {
+    const lockState = evaluateStaffLockout(user, Date.now());
+    if (lockState.state === 'locked') {
+      await audit(req, 'auth.login_blocked', 'user', user.id, { username: user.username, email, reason: 'locked', lockedReason: lockState.lockedReason, provider: 'google' });
+      return res.status(423).json({
+        error: 'This staff account is locked. Please contact an administrator to unlock it.',
+        code: 'ACCOUNT_LOCKED',
+        lockedReason: lockState.lockedReason,
+        identifiers: accountIdentifiers(user)
+      });
+    }
+    if (lockState.state === 'cooldown') {
+      await audit(req, 'auth.login_blocked', 'user', user.id, { username: user.username, email, reason: 'cooldown', remainingSeconds: lockState.remainingSeconds, provider: 'google' });
+      return res.status(429).json({
+        error: 'This staff account is temporarily locked due to failed login attempts. Please wait ' + formatCooldownDuration(lockState.remainingMs) + ' or contact an administrator to unlock it.',
+        code: 'ACCOUNT_COOLDOWN',
+        lockUntil: lockState.lockUntil,
+        remainingSeconds: lockState.remainingSeconds,
+        identifiers: accountIdentifiers(user)
+      });
+    }
+  }
 
+  clearLoginLockout(user);
   user.lastLoginAt = new Date();
   await user.save();
 
@@ -180,6 +420,17 @@ router.post('/forgot-password', loginLimiter, wrap(async (req, res) => {
     await audit(req, 'auth.login_blocked', 'user', user.id, { username: user.username, email, action: 'forgot_password', reason: 'inactive' });
     throw new HttpError(403, 'This account is inactive. Please contact an administrator.');
   }
+  if (user.role === 'Staff') {
+    const lockState = evaluateStaffLockout(user, Date.now());
+    if (lockState.state === 'locked') {
+      await audit(req, 'auth.login_blocked', 'user', user.id, { username: user.username, email, action: 'forgot_password', reason: 'locked' });
+      throw new HttpError(423, 'This staff account is locked. Please contact an administrator to unlock it.');
+    }
+    if (lockState.state === 'cooldown') {
+      await audit(req, 'auth.login_blocked', 'user', user.id, { username: user.username, email, action: 'forgot_password', reason: 'cooldown', remainingSeconds: lockState.remainingSeconds });
+      throw new HttpError(429, 'This staff account is temporarily locked. Please wait ' + formatCooldownDuration(lockState.remainingMs) + ' or contact an administrator to unlock it.');
+    }
+  }
 
   const otp = String(crypto.randomInt(100000, 1000000));
   user.resetOtpHash = hashOtp(otp);
@@ -209,6 +460,15 @@ router.post('/verify-otp', loginLimiter, wrap(async (req, res) => {
   }
   if (user.status !== 'Active') {
     throw new HttpError(403, 'This account is inactive. Please contact an administrator.');
+  }
+  if (user.role === 'Staff') {
+    const lockState = evaluateStaffLockout(user, Date.now());
+    if (lockState.state === 'locked') {
+      throw new HttpError(423, 'This staff account is locked. Please contact an administrator to unlock it.');
+    }
+    if (lockState.state === 'cooldown') {
+      throw new HttpError(429, 'This staff account is temporarily locked. Please wait ' + formatCooldownDuration(lockState.remainingMs) + ' or contact an administrator to unlock it.');
+    }
   }
   if (Date.now() > new Date(user.resetOtpExpiresAt).getTime()) {
     user.resetOtpHash = null;
@@ -272,6 +532,15 @@ router.post('/reset-password', loginLimiter, wrap(async (req, res) => {
   }
   if (user.status !== 'Active') {
     throw new HttpError(403, 'This account is inactive. Please contact an administrator.');
+  }
+  if (user.role === 'Staff') {
+    const lockState = evaluateStaffLockout(user, Date.now());
+    if (lockState.state === 'locked') {
+      throw new HttpError(423, 'This staff account is locked. Please contact an administrator to unlock it.');
+    }
+    if (lockState.state === 'cooldown') {
+      throw new HttpError(429, 'This staff account is temporarily locked. Please wait ' + formatCooldownDuration(lockState.remainingMs) + ' or contact an administrator to unlock it.');
+    }
   }
   if (Date.now() > new Date(user.resetOtpExpiresAt).getTime()) {
     user.resetOtpHash = null;

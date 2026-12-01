@@ -47,7 +47,7 @@ Boot.ready(function () {
     const t = String(a || '').replace(/[._]/g, ' ');
     return t.charAt(0).toUpperCase() + t.slice(1);
   }
-  function tone(a) { return /fail|blocked|void|cancel|refund|delete|deactivate|adjust|reprint|archive|password/.test(a) ? 'badge-warn' : /login$|create|approve/.test(a) ? 'badge-ok' : 'badge-neutral'; }
+  function tone(a) { return /fail|blocked|lock$|account_locked|void|cancel|refund|delete|deactivate|adjust|reprint|archive|password/.test(a) ? 'badge-warn' : /login$|unlock$|create|approve/.test(a) ? 'badge-ok' : 'badge-neutral'; }
 
   /* ---------- value formatting ---------- */
   const SECRET = /password|hash|token|secret/i;
@@ -95,6 +95,9 @@ Boot.ready(function () {
       case 'auth.logout': return (d.username || a.username || 'User') + ' signed out';
       case 'auth.login_failed': return 'Failed sign-in attempt for \u201c' + (d.username || d.email || 'unknown') + '\u201d';
       case 'auth.login_blocked': return 'Blocked sign-in for \u201c' + (d.username || d.email || 'unknown') + '\u201d' + (d.reason ? ' (' + d.reason + ' account)' : '');
+      case 'auth.account_locked': return 'Auto-locked staff account ' + (d.username || '') + (d.name ? ' (' + d.name + ')' : '') + ' after repeated failed login attempts';
+      case 'user.lock': return 'Locked staff account ' + (d.username || '') + (d.name ? ' (' + d.name + ')' : '');
+      case 'user.unlock': return 'Unlocked staff account ' + (d.username || '') + (d.name ? ' (' + d.name + ')' : '');
       case 'user.password_change': return (d.changedBy === 'admin' ? 'Admin reset the password of ' : 'Changed own password \u2014 ') + (who || a.entityId || '');
       case 'user.profile_update': return 'Profile of ' + (who || a.entityId) + (ch.length ? ': ' + changeText(ch, 3) : d.photoChanged ? ': photo changed' : ': no field changes');
       case 'user.update': return 'Updated ' + (who || a.entityId) + (ch.length ? ': ' + changeText(ch, 3) : '') + (d.passwordReset ? (ch.length ? '; ' : ': ') + 'password reset' : '');

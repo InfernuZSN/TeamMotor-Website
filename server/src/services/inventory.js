@@ -166,10 +166,20 @@ async function changeStock(opts) {
       : await InventoryTransaction.create(txnDoc);
     createdTxnId = txn.id;
 
-    const txnsQuery = InventoryTransaction.find({ productId: updated.id }).sort({ date: 1, id: 1 }).lean();
-    if (opts.session) txnsQuery.session(opts.session);
-    const allTxns = await txnsQuery;
-    const nextEarliest = resolveEarliestBatchExpiry(updated, allTxns);
+    let nextEarliest = null;
+    const needsBatchScan = updated.stock > 0 && (
+      Boolean(beforePlain.expirationDate) ||
+      Boolean(updated.expirationDate) ||
+      (Number(updated.shelfLifeDuration) > 0) ||
+      Boolean(opts.expirationDate) ||
+      opts.type === 'Void Restock'
+    );
+    if (needsBatchScan) {
+      const txnsQuery = InventoryTransaction.find({ productId: updated.id }).sort({ date: 1, id: 1 }).lean();
+      if (opts.session) txnsQuery.session(opts.session);
+      const allTxns = await txnsQuery;
+      nextEarliest = resolveEarliestBatchExpiry(updated, allTxns);
+    }
     if ((nextEarliest || null) !== (updated.expirationDate || null)) {
       const expUpdateOpts = opts.session ? { session: opts.session } : {};
       await Product.updateOne({ id: updated.id }, { $set: { expirationDate: nextEarliest } }, expUpdateOpts);

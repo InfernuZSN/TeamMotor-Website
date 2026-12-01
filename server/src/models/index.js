@@ -44,6 +44,13 @@ const User = make('User', 'users', {
   photo: { type: String, default: '' },                                   // resized data URL
   tokenVersion: { type: Number, default: 0 },                             // bump to invalidate old JWTs
   lastLoginAt: { type: Date },
+  isLocked: { type: Boolean, default: false },                            // Staff permanent lock (auto after final fail or manual by Admin)
+  lockedReason: { type: String, enum: ['auto', 'manual', null], default: null },
+  lockedAt: { type: Date, default: null },
+  lockUntil: { type: Date, default: null },                               // Staff temporary cooldown deadline
+  failedLoginAttempts: { type: Number, default: 0 },                      // failed tries in current lockoutStage
+  lockoutStage: { type: Number, default: 0 },                             // 0=4 tries, 1=2 tries, 2=2 tries, 3=1 final try
+  lastFailedLoginAt: { type: Date, default: null },
   resetOtpHash: { type: String, default: null, select: false },
   resetOtpExpiresAt: { type: Date, default: null, select: false },
   resetOtpAttempts: { type: Number, default: 0, select: false },
@@ -53,6 +60,7 @@ const User = make('User', 'users', {
     transform(doc, ret) {
       delete ret._id; delete ret.__v; delete ret.passwordHash; delete ret.tokenVersion;
       delete ret.resetOtpHash; delete ret.resetOtpExpiresAt; delete ret.resetOtpAttempts; delete ret.resetOtpVerified;
+      delete ret.failedLoginAttempts; delete ret.lockoutStage; delete ret.lastFailedLoginAt;
       return ret;
     }
   }

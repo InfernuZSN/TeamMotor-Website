@@ -19,6 +19,7 @@ const authenticate = wrap(async (req, res, next) => {
 
   const user = await User.findOne({ id: payload.sub }).select('+tokenVersion');
   if (!user || user.status !== 'Active') throw new HttpError(401, 'This account is inactive or no longer exists.');
+  if (user.role === 'Staff' && user.isLocked) throw new HttpError(401, 'This staff account is locked. Please contact an administrator.');
   if ((user.tokenVersion || 0) !== (payload.tv || 0)) throw new HttpError(401, 'Session no longer valid. Please log in again.');
   req.user = { id: user.id, username: user.username, name: user.name, role: user.role };
   req.userDoc = user.toJSON();

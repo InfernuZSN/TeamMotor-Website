@@ -22,7 +22,7 @@ const Notifications = (function () {
   function toneForType(type) {
     if (type === 'stock-in' || type === 'product-unarchive' || type === 'staff-clock-in' || type === 'product-add') return 'ok';
     if (type === 'restock-reminder' || type === 'warranty-expiring' || type === 'expiring-soon' ||
-        type === 'stock-out' || type === 'stock-adjust' || type === 'product-archive' || type === 'staff-clock-out') return 'warn';
+        type === 'stock-out' || type === 'stock-adjust' || type === 'product-archive' || type === 'staff-clock-out' || type === 'account-cooldown') return 'warn';
     return 'danger';
   }
 
@@ -167,7 +167,11 @@ const Notifications = (function () {
         const accountDropdown = document.getElementById('accountDropdown');
         if (accountDropdown) accountDropdown.classList.remove('open');
         render();
-        if (panel) panel.classList.toggle('open');
+        if (panel) {
+          const opening = !panel.classList.contains('open');
+          panel.classList.toggle('open');
+          if (opening) poll();
+        }
         return;
       }
       if (panel && e.target && panel.contains(e.target)) return;

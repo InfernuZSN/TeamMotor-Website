@@ -1100,6 +1100,26 @@ body:has(.modal-overlay.open) .sidebar-toggle {
 }
 
 @media (max-width: 480px) {
+  .pt-header {
+    padding: 0 .45rem;
+    gap: .25rem;
+  }
+  .pt-stat-staff {
+    display: none;
+  }
+  .pt-header .pt-iconbtn,
+  .pt-header .pt-btn-ghost {
+    width: 2.35rem;
+    min-width: 2.35rem;
+    height: 2.35rem;
+    min-height: 2.35rem;
+    padding: 0;
+  }
+  .pt-header .pt-iconbtn svg,
+  .pt-header .pt-btn-ghost svg {
+    width: 1.1rem;
+    height: 1.1rem;
+  }
   .pt-brand-logo {
     width: 30px;
     height: 30px;
@@ -1166,5 +1186,90 @@ body:has(.modal-overlay.open) .sidebar-toggle {
     overflow: visible !important;
     break-inside: auto;
     page-break-inside: auto;
+  }
+}
+
+/* ==========================================================================
+   POS Terminal — Soft Dark Mode (html[data-theme="dark"] .pos-terminal)
+   ========================================================================== */
+html[data-theme="dark"] .pos-terminal {
+  --pt-bg: #1c212b;
+  --pt-panel: #252c38;
+  --pt-raise: #2e3746;
+  --pt-raise-2: #3d485c;
+  --pt-line: #363f50;
+  --pt-text: #e8ecf2;
+  --pt-mute: #a4b0c2;
+  --pt-ok: #4ade80;
+  --pt-warn: var(--warn);
+  --pt-bad: #f87171;
+  --pt-ink: #e8ecf2;
+  --pt-sel: #384966;
+  --pt-focus: #60a5fa;
+  --pt-pay: #dc2626;
+  --pt-pay-hi: #ef4444;
+  color-scheme: dark;
+}
+
+/* Keep the All-categories tab clearly contrasted on dark background */
+html[data-theme="dark"] .pos-terminal .pt-tab-all {
+  --c: #e8ecf2;
+  --rgb: 232 236 242;
+  --ink: #151921;
+}
+
+/* Category tile labels & icons: override light-mode darkened --txt with bright --c */
+html[data-theme="dark"] .pos-terminal .pt-tile {
+  background: linear-gradient(rgb(var(--rgb) / .14), rgb(var(--rgb) / .14)), var(--pt-panel);
+  border-color: rgb(var(--rgb) / .45);
+}
+html[data-theme="dark"] .pos-terminal .pt-tile-cat,
+html[data-theme="dark"] .pos-terminal .pt-tile-media {
+  color: var(--c);
+}
+html[data-theme="dark"] .pos-terminal .pt-tile-media {
+  background: rgb(var(--rgb) / .20);
+}
+
+/* Theme toggle button inside POS header */
+html[data-theme="dark"] .pos-terminal .pt-iconbtn.theme-toggle-btn {
+  color: #f6c453;
+  border-color: var(--pt-line);
+  background: transparent;
+}
+html[data-theme="dark"] .pos-terminal .pt-iconbtn.theme-toggle-btn:hover {
+  color: #fde047;
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+}
+
+/* POS overlay & receipt completion view (paper receipt stays crisp white) */
+html[data-theme="dark"] .pos-terminal .pt-overlay {
+  background: rgba(8, 11, 18, 0.72);
+}
+html[data-theme="dark"] .pos-terminal .pt-done-right {
+  background: #171c24;
+}
+html[data-theme="dark"] .pos-terminal .pt-paper {
+  background: #ffffff;
+  color: #111111;
+  border-color: #49556a;
+}
+
+/* Mobile POS switcher active tab & drag handles in dark mode */
+@media (max-width: 768px) {
+  html[data-theme="dark"] .pos-terminal .pt-ms-tab.is-on {
+    background: #e8ecf2;
+    color: #151921;
+    border-color: #e8ecf2;
+  }
+  html[data-theme="dark"] .pos-terminal .pt-ms-badge {
+    background: rgba(74, 222, 128, 0.18);
+    color: #4ade80;
+  }
+  html[data-theme="dark"] .pos-terminal .pt-cart-head::before,
+  html[data-theme="dark"] .pos-terminal .pt-modal > .pt-modal-head::before,
+  html[data-theme="dark"] .pos-terminal .pt-pay-left > .pt-modal-head::before {
+    background: #4b566b;
   }
 }

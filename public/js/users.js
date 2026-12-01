@@ -22,9 +22,38 @@ Boot.ready(function () {
     if (id === 'shiftModalOverlay') stopShiftRefresh();
   }
 
+  let cooldownRefreshTimer = null;
+  function isUserInCooldown(u) {
+    if (!u || u.role !== 'Staff' || !u.lockUntil) return false;
+    const ts = new Date(u.lockUntil).getTime();
+    return Number.isFinite(ts) && ts > Date.now();
+  }
+  function isUserLockedOrCooling(u) {
+    return !!u && u.role === 'Staff' && (!!u.isLocked || isUserInCooldown(u));
+  }
+  function scheduleCooldownRefresh(users) {
+    if (cooldownRefreshTimer) { clearTimeout(cooldownRefreshTimer); cooldownRefreshTimer = null; }
+    let soonestMs = Infinity;
+    const now = Date.now();
+    (users || []).forEach(function (u) {
+      if (u && u.role === 'Staff' && !u.isLocked && u.lockUntil) {
+        const ts = new Date(u.lockUntil).getTime();
+        if (Number.isFinite(ts) && ts > now) soonestMs = Math.min(soonestMs, ts - now);
+      }
+    });
+    if (Number.isFinite(soonestMs) && soonestMs < 24 * 60 * 60 * 1000) {
+      cooldownRefreshTimer = setTimeout(function () {
+        cooldownRefreshTimer = null;
+        renderTable();
+      }, soonestMs + 300);
+    }
+  }
+
   function renderTable() {
     const q = document.getElementById('userSearch').value.trim().toLowerCase();
-    const users = Store.get('users', []).filter(u => !q || u.name.toLowerCase().indexOf(q) !== -1 || u.username.toLowerCase().indexOf(q) !== -1);
+    const allUsers = Store.get('users', []);
+    scheduleCooldownRefresh(allUsers);
+    const users = allUsers.filter(u => !q || u.name.toLowerCase().indexOf(q) !== -1 || u.username.toLowerCase().indexOf(q) !== -1);
     const tbody = document.getElementById('usersTbody');
     if (!users.length) {
       tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state">' + icon('users') + '<h3>No users found</h3></div></td></tr>';
@@ -38,6 +67,20 @@ Boot.ready(function () {
     };
     tbody.innerHTML = users.map(u => {
       const self = isSelfUser(u);
+      const isStaff = u.role === 'Staff';
+      const permLocked = isStaff && !!u.isLocked;
+      const tempLocked = isStaff && !permLocked && isUserInCooldown(u);
+      const locked = permLocked || tempLocked;
+      const lockDetail = permLocked
+        ? (u.lockedReason === 'auto' ? 'Auto-locked after repeated failed password attempts' : 'Manually locked by Admin')
+        : (tempLocked ? 'Temporarily locked (login cooldown until ' + Utils.formatDateTime(u.lockUntil) + ')' : '');
+      const lockTitle = locked
+        ? lockDetail + ' — click to unlock and reset to Stage 0'
+        : 'Lock staff account';
+      const statusHtml = locked
+        ? '<span class="badge badge-danger" title="' + Utils.escapeHtml(lockDetail) + '">Locked</span>' +
+          (u.status !== 'Active' ? ' <span class="badge badge-neutral">' + Utils.escapeHtml(u.status) + '</span>' : '')
+        : '<span class="badge ' + (u.status === 'Active' ? 'badge-ok' : 'badge-neutral') + '">' + Utils.escapeHtml(u.status) + '</span>';
       return '<tr>' +
         '<td><div class="cell-product">' + userAvatar(u) +
         '<span style="font-weight:600;color:var(--ink);">' + Utils.escapeHtml(u.name) + (self ? ' <span class="hint" style="display:inline;">(you)</span>' : '') + '</span></div></td>' +
@@ -45,10 +88,11 @@ Boot.ready(function () {
         '<td class="text-muted">' + Utils.escapeHtml(u.email) + '</td>' +
         '<td><span class="badge badge-neutral">' + u.role + '</span></td>' +
         '<td class="text-muted">' + Utils.formatDate(u.dateAdded) + '</td>' +
-        '<td><span class="badge ' + (u.status === 'Active' ? 'badge-ok' : 'badge-neutral') + '">' + u.status + '</span></td>' +
+        '<td>' + statusHtml + '</td>' +
         '<td><div class="row-actions">' +
           '<button class="icon-btn" title="Edit" data-mobile-label="Edit" data-edit="' + u.id + '">' + icon('edit') + '</button>' +
-          (u.role === 'Staff' ? '<button class="icon-btn" title="Shift history" aria-label="Shift history for ' + Utils.escapeHtml(u.name) + '" data-mobile-label="Shifts" data-shifts="' + u.id + '">' + icon('clock') + '</button>' : '') +
+          (isStaff ? '<button class="icon-btn" title="' + Utils.escapeHtml(lockTitle) + '" aria-label="' + Utils.escapeHtml((locked ? 'Unlock ' : 'Lock ') + u.name) + '" data-mobile-label="' + (locked ? 'Unlock' : 'Lock') + '" data-toggle-lock="' + u.id + '"' + (locked ? ' style="color:var(--danger);"' : '') + '>' + icon(locked ? 'lock' : 'unlock') + '</button>' : '') +
+          (isStaff ? '<button class="icon-btn" title="Shift history" aria-label="Shift history for ' + Utils.escapeHtml(u.name) + '" data-mobile-label="Shifts" data-shifts="' + u.id + '">' + icon('clock') + '</button>' : '') +
           (!self ? '<button class="icon-btn" title="Delete account" aria-label="Delete ' + Utils.escapeHtml(u.name) + '" data-mobile-label="Delete" data-delete="' + u.id + '" style="color:var(--danger);"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>' : '') +
         '</div></td>' +
       '</tr>';
@@ -264,6 +308,32 @@ Boot.ready(function () {
     openModal('shiftModalOverlay');
   }
 
+  function toggleLockUser(userId) {
+    const u = Store.get('users', []).find(function (x) { return x.id === userId; });
+    if (!u || u.role !== 'Staff') return;
+    const unlocking = isUserLockedOrCooling(u);
+    const title = (unlocking ? 'Unlock ' : 'Lock ') + u.name + '?';
+    const message = unlocking
+      ? 'This unlocks ' + u.name + ' (' + u.username + ').'
+      : 'This locks ' + u.name + ' (' + u.username + ') immediately, ends any active shift, signs them out, and prevents login until an Admin unlocks the account.';
+    confirmDialog(title, message, async function () {
+      try {
+        const updated = await Api.post('/users/' + encodeURIComponent(userId) + (unlocking ? '/unlock' : '/lock'));
+        if (updated && updated._notification) {
+          Store.upsertItem('notifications', updated._notification, { prepend: true });
+          delete updated._notification;
+          if (window.Notifications) Notifications.render();
+        }
+        Store.upsertItem('users', updated);
+        renderTable();
+        if (Store.syncInBackground) Store.syncInBackground();
+        showToast((unlocking ? 'Unlocked' : 'Locked') + ' staff account "' + u.name + '".', 'ok');
+      } catch (err) {
+        showToast(err.message, 'danger');
+      }
+    }, unlocking ? 'Unlock Account' : 'Lock Account');
+  }
+
   function deleteUser(userId) {
     const u = Store.get('users', []).find(function (x) { return x.id === userId; });
     if (!u) return;
@@ -288,6 +358,8 @@ Boot.ready(function () {
     document.getElementById('usersTbody').addEventListener('click', function (e) {
       const editBtn = e.target.closest('[data-edit]');
       if (editBtn) openUserModal('edit', editBtn.dataset.edit);
+      const lockBtn = e.target.closest('[data-toggle-lock]');
+      if (lockBtn) toggleLockUser(lockBtn.dataset.toggleLock);
       const shiftBtn = e.target.closest('[data-shifts]');
       if (shiftBtn) openShiftHistory(shiftBtn.dataset.shifts);
       const delBtn = e.target.closest('[data-delete]');

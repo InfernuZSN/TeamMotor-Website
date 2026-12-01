@@ -582,7 +582,7 @@ const Api = (function () {
     if (res.status === 401 && path.indexOf('/auth/login') !== 0) { toLogin('expired'); }
     if (!res.ok) {
       const e = new Error((data && data.error) || ('Request failed (' + res.status + ')'));
-      e.status = res.status; e.details = data && data.details; throw e;
+      e.status = res.status; e.details = data && data.details; e.data = data; throw e;
     }
     // Automatically invalidate bootstrap session cache on any data mutation (except read-state endpoints)
     if (method !== 'GET' && path.indexOf('/auth/') !== 0 && path.indexOf('/notifications/') !== 0 && typeof Store !== 'undefined' && Store.invalidate) {

@@ -10,7 +10,7 @@ let lastRefreshAt = 0;
 let refreshInFlight = null;
 const THROTTLE_MS = 60 * 1000;
 
-const EVENT_TYPES = new Set(['stock-in', 'stock-out', 'stock-adjust', 'product-archive', 'product-unarchive', 'product-delete', 'product-add', 'staff-clock-in', 'staff-clock-out']);
+const EVENT_TYPES = new Set(['stock-in', 'stock-out', 'stock-adjust', 'product-archive', 'product-unarchive', 'product-delete', 'product-add', 'staff-clock-in', 'staff-clock-out', 'account-locked', 'account-cooldown']);
 
 async function createActivityNotification({ key, type, productId, title, message, link, targetRole }) {
   const id = await nextId('NTF', 4);
@@ -94,7 +94,7 @@ async function refreshNotifications(opts) {
       reversedSales.forEach(s => {
         desired.set('sale-event:' + s.id, {
           type: 'sale-event', title: 'Sale ' + s.status, link: 'sales.html',
-          message: 'Sale ' + s.id + ' was ' + s.status.toLowerCase() + ' by ' + (s.voidInfo && s.voidInfo.by ? s.voidInfo.by : 'Admin') + '. Reason: ' + (s.voidInfo && s.voidInfo.reason ? s.voidInfo.reason : 'Reversed') + '.'
+          message: 'Sale ' + s.id + ' was ' + s.status.toLowerCase() + ' by ' + (s.voidInfo && s.voidInfo.by ? s.voidInfo.by : 'Staff') + '. Reason: ' + (s.voidInfo && s.voidInfo.reason ? s.voidInfo.reason : 'Reversed') + '.'
         });
       });
 

@@ -55,14 +55,108 @@ const Icons = {
   briefcase: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9,7 L9,5 C9,4.4 9.4,4 10,4 L14,4 C14.6,4 15,4.4 15,5 L15,7"/><line x1="3" y1="13" x2="21" y2="13"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8,11 L8,8 C8,5.8 9.8,4 12,4 C14.2,4 16,5.8 16,8 L16,11"/>',
+  unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8,11 L8,8 C8,5.8 9.8,4 12,4 C13.9,4 15.4,5.3 15.8,7"/>',
   key: '<circle cx="8" cy="15" r="4"/><line x1="11" y1="12" x2="20" y2="3"/><line x1="16" y1="7" x2="19" y2="10"/>',
   eyeOff: '<g stroke-linecap="round" stroke-linejoin="round"><line x1="2.5" y1="12" x2="0.6" y2="9.8"/><line x1="5.2" y1="8.8" x2="3.2" y2="6"/><line x1="8.8" y1="6.8" x2="7.6" y2="3.4"/><line x1="12" y1="6" x2="12" y2="2.2"/><line x1="15.2" y1="6.8" x2="16.4" y2="3.4"/><line x1="18.8" y1="8.8" x2="20.8" y2="6"/><line x1="21.5" y1="12" x2="23.4" y2="9.8"/><path d="M1.5 13.5 C4.5 7.5 19.5 7.5 22.5 13.5 C19.5 19.5 4.5 19.5 1.5 13.5 Z"/><circle cx="12" cy="13.5" r="4.2"/><path d="M12 11.2 A2.3 2.3 0 1 0 14.3 13.5 A1.1 1.1 0 0 1 12 11.2 Z" style="fill:currentColor;stroke:none;"/><line x1="2" y1="2" x2="22" y2="22"/></g>',
   trash: '<polyline points="3,6 5,6 21,6"/><path d="M19,6 L18,20 C18,21.1 17.1,22 16,22 L8,22 C6.9,22 6,21.1 6,20 L5,6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/><path d="M9,6 L9,4 C9,3.4 9.4,3 10,3 L14,3 C14.6,3 15,3.4 15,4 L15,6"/>',
-  book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>'
+  book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+  themeMoon: '<g stroke-linecap="round" stroke-linejoin="round"><path d="M19.6 14.8A7.6 7.6 0 0 1 9.2 4.4a8.2 8.2 0 1 0 10.4 10.4Z"/><path d="M7.1 14.3a5.2 5.2 0 0 0 4.3 3.4" opacity="0.5"/><path d="M17.8 3.2l.68 1.92 1.92.68-1.92.68-.68 1.92-.68-1.92-1.92-.68 1.92-.68.68-1.92Z" style="fill:currentColor;stroke:none;"/><path d="M14.1 8.8l.38 1.05 1.05.38-1.05.38-.38 1.05-.38-1.05-1.05-.38 1.05-.38.38-1.05Z" style="fill:currentColor;stroke:none;opacity:0.85;"/></g>',
+  themeSun: '<g stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.1"/><circle cx="12" cy="12" r="1.75" style="fill:currentColor;stroke:none;opacity:0.45;"/><line x1="12" y1="2.2" x2="12" y2="5.3"/><line x1="12" y1="18.7" x2="12" y2="21.8"/><line x1="2.2" y1="12" x2="5.3" y2="12"/><line x1="18.7" y1="12" x2="21.8" y2="12"/><line x1="5.6" y1="5.6" x2="7.2" y2="7.2"/><line x1="18.4" y1="5.6" x2="16.8" y2="7.2"/><line x1="18.4" y1="18.4" x2="16.8" y2="16.8"/><line x1="5.6" y1="18.4" x2="7.2" y2="16.8"/></g>'
 };
 function icon(name, cls) {
   return '<svg class="' + (cls || '') + '" viewBox="0 0 24 24">' + (Icons[name] || '') + '</svg>';
 }
+
+/* ---------- Theme (Light / Soft Dark Mode) ----------
+   Defaults to Light mode on first visit and persists the user's choice in
+   localStorage under teammotor:theme. Applies synchronously on load and
+   syncs across tabs and pages (standard pages, POS terminal, Login page). */
+const THEME_STORAGE_KEY = 'teammotor:theme';
+let themeEventsBound = false;
+let themeTransitionTimer = null;
+
+function getTheme() {
+  try {
+    return localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+  } catch (e) {
+    return 'light';
+  }
+}
+
+function themeToggleIconHtml(theme) {
+  return icon(theme === 'dark' ? 'themeSun' : 'themeMoon');
+}
+
+function updateThemeToggleButtons(theme) {
+  const mode = theme === 'dark' ? 'dark' : 'light';
+  const label = mode === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+  const markup = themeToggleIconHtml(mode);
+  document.querySelectorAll('[data-theme-toggle], #themeToggleBtn').forEach(function (btn) {
+    btn.innerHTML = markup;
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('aria-pressed', mode === 'dark' ? 'true' : 'false');
+    btn.setAttribute('data-theme', mode);
+  });
+}
+
+function applyTheme(theme, opts) {
+  const mode = theme === 'dark' ? 'dark' : 'light';
+  if (document.documentElement) {
+    document.documentElement.setAttribute('data-theme', mode);
+  }
+  if (opts && opts.persist) {
+    try { localStorage.setItem(THEME_STORAGE_KEY, mode); } catch (e) {}
+  }
+  updateThemeToggleButtons(mode);
+  try {
+    window.dispatchEvent(new CustomEvent('teammotor:themechange', { detail: { theme: mode } }));
+  } catch (e) {}
+  return mode;
+}
+
+function toggleTheme() {
+  const next = getTheme() === 'dark' ? 'light' : 'dark';
+  if (document.documentElement) {
+    document.documentElement.classList.add('theme-transitioning');
+    if (themeTransitionTimer) clearTimeout(themeTransitionTimer);
+    themeTransitionTimer = setTimeout(function () {
+      document.documentElement.classList.remove('theme-transitioning');
+    }, 220);
+  }
+  return applyTheme(next, { persist: true });
+}
+
+function initThemeManager() {
+  applyTheme(getTheme());
+  if (themeEventsBound) return;
+  themeEventsBound = true;
+  document.addEventListener('click', function (e) {
+    const btn = e.target && e.target.closest ? e.target.closest('[data-theme-toggle], #themeToggleBtn') : null;
+    if (!btn) return;
+    e.preventDefault();
+    toggleTheme();
+  });
+  window.addEventListener('storage', function (e) {
+    if (e.key === THEME_STORAGE_KEY) {
+      applyTheme(e.newValue === 'dark' ? 'dark' : 'light');
+    }
+  });
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      updateThemeToggleButtons(getTheme());
+    }, { once: true });
+  }
+}
+
+window.ThemeManager = {
+  KEY: THEME_STORAGE_KEY,
+  get: getTheme,
+  apply: applyTheme,
+  toggle: toggleTheme,
+  sync: updateThemeToggleButtons
+};
+initThemeManager();
 
 /* ---------- Session (JWT) ----------
    The token lives in localStorage (see Api in store.js); the user record is refreshed from the server on every
@@ -464,7 +558,10 @@ function renderTopbarActions() {
   if (!mount) return;
   const session = getSession();
   if (!session) return;
+  const curTheme = getTheme();
+  const themeLabel = curTheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode';
   mount.innerHTML =
+    '<button type="button" class="icon-btn theme-toggle-btn" id="themeToggleBtn" data-theme-toggle data-theme="' + curTheme + '" title="' + themeLabel + '" aria-label="' + themeLabel + '" aria-pressed="' + (curTheme === 'dark' ? 'true' : 'false') + '">' + themeToggleIconHtml(curTheme) + '</button>' +
     '<button class="icon-btn" id="guideBtn" title="User Guidelines & Navigation" aria-label="User Guide">' + icon('book') + '</button>' +
     '<div class="notif-btn account-menu" id="notifWrap">' +
       '<button class="icon-btn" id="notifBell" aria-label="Notifications">' + icon('bell') + '<span id="notifDot"></span></button>' +

@@ -98,15 +98,24 @@
 
   /* Topbar & >= 44x44px touch targets */
   .topbar {
-    padding: 0 .875rem;
-    gap: .625rem;
+    padding: 0 .75rem;
+    gap: .5rem;
+  }
+  .topbar > .flex {
+    min-width: 0;
+    flex: 1 1 auto;
+    gap: .5rem;
+  }
+  .topbar-title {
+    min-width: 0;
+    overflow: hidden;
   }
   .hamburger-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 2.75rem;
-    height: 2.75rem;
+    width: 2.5rem;
+    height: 2.5rem;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-strong);
     background: var(--surface);
@@ -115,22 +124,36 @@
     flex-shrink: 0;
   }
   .hamburger-btn svg {
-    width: 1.25rem;
-    height: 1.25rem;
+    width: 1.2rem;
+    height: 1.2rem;
     stroke: var(--ink);
     stroke-width: 2;
   }
   .topbar-title h1 {
     font-size: 1.05rem;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .topbar-title p {
     display: none;
   }
+  .topbar-actions {
+    gap: .375rem;
+    flex-shrink: 0;
+  }
   .topbar-right .icon-btn,
   .topbar-actions > .icon-btn,
   .notif-btn > .icon-btn {
-    width: 2.75rem;
-    height: 2.75rem;
+    width: 2.4rem;
+    height: 2.4rem;
+    min-width: 2.4rem;
+    min-height: 2.4rem;
+  }
+  .topbar .account-trigger {
+    padding: .15rem .2rem;
+    gap: .25rem;
   }
   .notif-panel {
     position: fixed;
@@ -861,13 +884,14 @@
      5. Dashboard & Sales Metric Cards (Compact 2-Column Grid)
      ------------------------------------------------------------------ */
   .stat-grid,
+  .stat-grid-5,
   .dash-cards,
   .page-sales .stat-grid,
   .page-sales .stat-grid-5,
   .eod-grid,
   .eod-pay {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    gap: .625rem !important;
+    gap: .5rem !important;
   }
   .page-sales .stat-grid-5 .stat-card,
   .page-sales .stat-grid-5 .stat-card:nth-child(n+4) {
@@ -879,21 +903,38 @@
   .stat-card,
   .page-dashboard .stat-card,
   .page-sales .stat-card {
-    padding: .75rem .85rem;
-    min-height: 6.25rem;
+    padding: .625rem .7rem;
+    min-height: 5.25rem;
     min-width: 0 !important;
     overflow: hidden !important;
+  }
+  .stat-card .stat-label,
+  .page-dashboard .stat-card .stat-label,
+  .page-sales .stat-card .stat-label {
+    font-size: .64rem;
+    line-height: 1.2;
+    padding-right: 1.75rem;
+    margin-bottom: .3rem;
   }
   .stat-card .stat-value,
   .page-dashboard .stat-card .stat-value,
   .page-sales .stat-card .stat-value {
-    font-size: 1.28rem;
+    font-size: 1.2rem;
+    line-height: 1.15;
     min-width: 0 !important;
     overflow: hidden !important;
     text-overflow: ellipsis !important;
     white-space: nowrap !important;
   }
+  .stat-card .stat-sub,
+  .page-dashboard .stat-card .stat-sub,
+  .page-sales .stat-card .stat-sub {
+    font-size: .68rem;
+    line-height: 1.25;
+    margin-top: .2rem;
+  }
   .eod-stat {
+    padding: .6rem .7rem;
     min-width: 0 !important;
     overflow: hidden !important;
   }
@@ -902,7 +943,7 @@
     overflow: hidden !important;
     text-overflow: ellipsis !important;
     white-space: nowrap !important;
-    font-size: clamp(1rem, 3.8vw, 1.35rem) !important;
+    font-size: clamp(.98rem, 3.8vw, 1.25rem) !important;
   }
   .eod-pm {
     min-width: 0 !important;
@@ -915,11 +956,19 @@
     white-space: nowrap !important;
   }
   .stat-card .stat-icon,
+  .page-dashboard .stat-card .stat-icon,
   .page-sales .stat-card .stat-icon {
-    width: 1.65rem;
-    height: 1.65rem;
-    top: .625rem;
-    right: .625rem;
+    width: 1.5rem;
+    height: 1.5rem;
+    top: .55rem;
+    right: .55rem;
+    border-radius: .4rem;
+  }
+  .stat-card .stat-icon svg,
+  .page-dashboard .stat-card .stat-icon svg,
+  .page-sales .stat-card .stat-icon svg {
+    width: .92rem;
+    height: .92rem;
   }
 
   /* Dashboard filterable panel: natural height & swipeable view pills */
@@ -1522,7 +1571,47 @@
   .stat-card .stat-value,
   .page-dashboard .stat-card .stat-value,
   .page-sales .stat-card .stat-value {
-    font-size: 1.15rem;
+    font-size: 1.12rem;
+  }
+  .topbar {
+    padding: 0 .625rem;
+    gap: .375rem;
+  }
+  .topbar > .flex {
+    gap: .4rem;
+  }
+  .topbar-title h1 {
+    font-size: .98rem;
+  }
+  .hamburger-btn,
+  .topbar-actions > .icon-btn,
+  .topbar-actions .notif-btn > .icon-btn {
+    width: 2.25rem;
+    height: 2.25rem;
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+  }
+  .hamburger-btn svg,
+  .topbar-actions > .icon-btn svg,
+  .topbar-actions .notif-btn > .icon-btn svg {
+    width: 1.05rem;
+    height: 1.05rem;
+  }
+  .topbar-actions {
+    gap: .28rem;
+  }
+  .topbar .account-trigger {
+    padding: .1rem .15rem;
+    gap: .15rem;
+  }
+  .topbar .account-trigger .avatar {
+    width: 1.95rem;
+    height: 1.95rem;
+    min-width: 1.95rem;
+  }
+  .topbar .account-trigger > svg {
+    width: .85rem;
+    height: .85rem;
   }
   .hbar-row,
   .page-sales .hbar-row {
@@ -1539,14 +1628,25 @@
   .page,
   .page-sales,
   .page-inventory {
-    padding: .5rem;
+    padding: .55rem;
   }
   .topbar {
-    padding: .5rem .65rem;
-    gap: .5rem;
+    padding: 0 .5rem;
+    gap: .3rem;
   }
   .topbar-title h1 {
-    font-size: 1.05rem;
+    font-size: .94rem;
+  }
+  .hamburger-btn,
+  .topbar-actions > .icon-btn,
+  .topbar-actions .notif-btn > .icon-btn {
+    width: 2.15rem;
+    height: 2.15rem;
+    min-width: 2.15rem;
+    min-height: 2.15rem;
+  }
+  .topbar-actions {
+    gap: .24rem;
   }
   .modal {
     width: 100%;
@@ -1572,10 +1672,68 @@
 
 @media (max-width: 360px) {
   .stat-grid,
+  .stat-grid-5,
   .dash-cards,
   .page-sales .stat-grid,
   .page-sales .stat-grid-5 {
-    grid-template-columns: 1fr !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: .45rem !important;
+  }
+  .stat-card,
+  .page-dashboard .stat-card,
+  .page-sales .stat-card {
+    padding: .55rem .6rem;
+    min-height: 4.85rem;
+  }
+  .stat-card .stat-label,
+  .page-dashboard .stat-card .stat-label,
+  .page-sales .stat-card .stat-label {
+    font-size: .61rem;
+    padding-right: 1.55rem;
+  }
+  .stat-card .stat-value,
+  .page-dashboard .stat-card .stat-value,
+  .page-sales .stat-card .stat-value {
+    font-size: 1.05rem;
+  }
+  .stat-card .stat-sub,
+  .page-dashboard .stat-card .stat-sub,
+  .page-sales .stat-card .stat-sub {
+    font-size: .64rem;
+  }
+  .stat-card .stat-icon,
+  .page-dashboard .stat-card .stat-icon,
+  .page-sales .stat-card .stat-icon {
+    width: 1.38rem;
+    height: 1.38rem;
+    top: .48rem;
+    right: .48rem;
+  }
+  .stat-card .stat-icon svg,
+  .page-dashboard .stat-card .stat-icon svg,
+  .page-sales .stat-card .stat-icon svg {
+    width: .84rem;
+    height: .84rem;
+  }
+  .topbar {
+    padding: 0 .45rem;
+    gap: .25rem;
+  }
+  .topbar-actions {
+    gap: .2rem;
+  }
+  .hamburger-btn,
+  .topbar-actions > .icon-btn,
+  .topbar-actions .notif-btn > .icon-btn {
+    width: 2.05rem;
+    height: 2.05rem;
+    min-width: 2.05rem;
+    min-height: 2.05rem;
+  }
+  .topbar .account-trigger .avatar {
+    width: 1.85rem;
+    height: 1.85rem;
+    min-width: 1.85rem;
   }
   .page-header .actions .btn {
     flex: 1 1 100%;
@@ -1583,6 +1741,22 @@
   .hbar-row,
   .page-sales .hbar-row {
     grid-template-columns: 4.5rem 1fr 2.1rem;
+  }
+}
+
+/* Soft Dark Mode — Mobile overrides */
+@media (max-width: 768px) {
+  html[data-theme="dark"] .mobile-quick-chips .chip.active,
+  html[data-theme="dark"] .mobile-quick-chip.active {
+    background: #e8ecf2;
+    color: #151921;
+    border-color: #e8ecf2;
+  }
+  html[data-theme="dark"] .modal-header::before {
+    background: #4b566b;
+  }
+  html[data-theme="dark"] .sidebar-scrim {
+    background: rgba(8, 11, 18, 0.72);
   }
 }
 

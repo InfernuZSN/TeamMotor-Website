@@ -60,11 +60,11 @@
             '<strong>My Profile (Clock In / Out)</strong>: Always accessible to clock in and out of your work shift and manage your account password.',
             '<strong>POS Terminal (Requires Clock-In)</strong>: Ring up customer purchases, scan barcodes, filter by motorcycle fitment, and print receipts.',
             '<strong>Inventory (Requires Clock-In)</strong>: Check part stock levels and storage locations, receive supplier deliveries (<strong>Stock In</strong>), and report damaged or expired units (<strong>Stock Out</strong>).',
-            '<strong>Sales (Requires Clock-In)</strong>: Review completed sales transactions and reprint customer receipts when needed.',
+            '<strong>Sales (Requires Clock-In)</strong>: Review completed sales transactions, reprint customer receipts, and process voids, cancellations, or refunds with a required reason.',
             '<strong>Customers (Requires Clock-In)</strong>: Register new customers at checkout or look up their purchase history.',
             '<strong>Warranty (Requires Clock-In)</strong>: Check active customer warranty certificates and file repair or replacement claims.'
           ],
-          tip: 'Discrepancies in physical inventory counts, sales reversals or refunds, and product catalog modifications must be escalated to an Admin.'
+          tip: 'Discrepancies in physical inventory counts and product catalog modifications must be escalated to an Admin.'
         }
       ]
     },
@@ -90,7 +90,7 @@
             '<strong>Product Catalog & Master Filters</strong>: Create, edit, archive, or delete products, and configure master Categories, Suppliers, Brands, and Motorcycle Compatibility models.',
             '<strong>Inventory Reconciliation</strong>: Receive deliveries (<strong>Stock In</strong>), write off losses (<strong>Stock Out</strong>), and perform FEFO-aware physical count reconciliations (<strong>Adjust Stock</strong>).',
             '<strong>Transaction Reversals</strong>: Authorize and execute <strong>Void Sale</strong>, Cancel, or Refund actions with mandatory audit trails and automatic inventory restocking.',
-            '<strong>Team & Shift Governance</strong>: Create and manage accounts under <strong>Users</strong>, assign Admin or Staff roles, and monitor all-staff clock-in/out shift logs.',
+            '<strong>Team & Shift Governance</strong>: Create and manage accounts under <strong>Users</strong>, assign Admin or Staff roles, lock or unlock Staff accounts, and monitor all-staff clock-in/out shift logs.',
             '<strong>Compliance & Settings</strong>: Audit every sensitive action in <strong>Audit Trail</strong> and configure VAT rules, expiry warning thresholds, and 58mm receipt headers in <strong>Settings</strong>.'
           ],
           tip: 'All administrative overrides (stock count adjustments, sales reversals, user role changes, and product updates) are permanently recorded in the Audit Trail with your name and timestamp.'
@@ -252,6 +252,21 @@
             '<strong>Change Password</strong>: Enter your current password and a strong new password (at least 8 characters with uppercase, lowercase, number, and symbol) to keep your login secure.'
           ],
           tip: 'Always clock out and log out when leaving a shared shop terminal.'
+        },
+        {
+          title: 'Login Protection & Password Lockout Policy',
+          badges: [
+            { label: 'Progressive Cooldowns', tone: 'badge-warn' },
+            { label: 'Account Security', tone: 'badge-danger' }
+          ],
+          intro: 'To protect store accounts against repeated wrong password guesses, TeamMotor enforces role-aware login lockout rules:',
+          steps: [
+            '<strong>Staff Progressive Cooldowns (9 Total Attempts)</strong>: Repeated wrong passwords on a Staff account trigger staged waiting periods &mdash; <strong>4 failed attempts</strong> &rarr; <strong>1-minute</strong> cooldown; <strong>2 more</strong> &rarr; <strong>10-minute</strong> cooldown; <strong>2 more</strong> &rarr; <strong>1-hour</strong> cooldown; <strong>1 final wrong attempt</strong> &rarr; <strong>Permanent Account Lock</strong>.',
+            '<strong>Live Countdown &amp; Cross-Channel Blocking</strong>: While a cooldown or permanent lock is active, the login page shows a live countdown banner and blocks Password sign-in, <strong>Google Sign-In</strong>, and <strong>Forgot Password</strong> until the timer ends or an Administrator unlocks the account.',
+            '<strong>Automatic Reset</strong>: Signing in with the correct password immediately clears your failed-attempt counter, and waiting <strong>1 hour without any failed login attempts</strong> automatically resets the escalation history back to zero.',
+            '<strong>Administrator Accounts</strong>: Admin accounts are never locked out by wrong passwords; instead, an incorrect Admin password opens a helpful popup letting you try again or jump directly to <strong>Forgot Password (6-digit Email OTP)</strong>.'
+          ],
+          tip: 'If your Staff account becomes permanently locked, ask an Administrator to unlock it — once unlocked, your login screen detects the change automatically.'
         }
       ]
     },
@@ -336,7 +351,7 @@
 
     {
       id: 'sales-reversals',
-      roles: ['Admin'],
+      roles: ['Staff', 'Admin'],
       title: 'Sales Reversals & Void Sale',
       shortTitle: 'Sales Reversals',
       icon: 'sales',
@@ -345,7 +360,7 @@
         {
           title: 'How to Void, Cancel, or Refund a Sale',
           badges: [
-            { label: 'Admin Only', tone: 'badge-danger' },
+            { label: 'Audit Logged', tone: 'badge-danger' },
             { label: 'Auto-Restock', tone: 'badge-ok' }
           ],
           intro: 'To reverse a completed sale and restore its items to inventory:',
@@ -381,6 +396,22 @@
             '<strong>Shift Attendance Logs</strong>: Click the <strong>Shifts</strong> (clock) button on any staff row to inspect their clock-in/out history, active duty status, and total hours worked.'
           ],
           tip: 'To prevent accidental lockouts, the system prevents you from deleting your own currently signed-in Admin account.'
+        },
+        {
+          title: 'Locking & Unlocking Staff Accounts (Password Lockout)',
+          badges: [
+            { label: 'Admin Only', tone: 'badge-danger' },
+            { label: 'Padlock Control', tone: 'badge-warn' },
+            { label: 'Bell Alerts', tone: 'badge-neutral' }
+          ],
+          intro: 'Administrators have full visibility and manual control over Staff account lockouts from the Users menu and notification bell:',
+          steps: [
+            '<strong>Recognizing Locked Staff</strong>: Any Staff account currently under a temporary password cooldown (1 min, 10 min, or 1 hr), a permanent failed-login lock, or a manual Admin lock displays a <span class="badge badge-danger">Locked</span> status badge in the <strong>Users</strong> table.',
+            '<strong>Manual Lock / Unlock (Padlock Button)</strong>: Click the <strong>Lock</strong> padlock icon on a Staff row to immediately lock the account and sign them out of all active sessions (tokens are revoked immediately). Click the <strong>Unlock</strong> padlock icon to clear any active cooldown or permanent lock and reset their failed-attempt counter.',
+            '<strong>Admin-Only Security Alerts</strong>: Whenever a Staff account triggers a temporary cooldown, permanent lockout, or manual Admin lock, an instant alert appears in the top-right <strong>Notification Bell</strong> (visible to Admins only) and is logged in the <strong>Audit Trail</strong>.',
+            '<strong>Protected Admin Accounts</strong>: The padlock lock control applies strictly to Staff accounts &mdash; Administrator accounts cannot be manually locked or locked out by wrong passwords, and remain protected by an anti-bot rate limit and Email OTP password reset.'
+          ],
+          tip: 'Unlocking a Staff account immediately clears their lockout stage, cooldown timer, and failed attempts so they can sign back in right away.'
         }
       ]
     },

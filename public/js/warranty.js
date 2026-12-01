@@ -51,18 +51,21 @@ Boot.ready(function () {
       const currentStatus = Utils.getWarrantyStatus(w);
       counts[currentStatus] = (counts[currentStatus] || 0) + 1;
     });
+    const activeStatus = (document.getElementById('warFilterStatus') || {}).value || '';
     const stats = [
-      { label: 'Active', value: counts.Active, iconName: 'shield', tone: 'ok' },
-      { label: 'Expiring Soon', value: counts['Expiring Soon'], iconName: 'clock', tone: 'warn' },
-      { label: 'Expired', value: counts.Expired, iconName: 'xCircle', tone: 'danger' },
-      { label: 'Claimed', value: counts.Claimed, iconName: 'checkCircle', tone: 'accent' },
-      { label: 'Voided', value: counts.Voided, iconName: 'xCircle', tone: 'neutral' }
+      { label: 'Active', status: 'Active', value: counts.Active, iconName: 'shield', tone: 'ok' },
+      { label: 'Expiring Soon', status: 'Expiring Soon', value: counts['Expiring Soon'], iconName: 'clock', tone: 'warn' },
+      { label: 'Expired', status: 'Expired', value: counts.Expired, iconName: 'xCircle', tone: 'danger' },
+      { label: 'Claimed', status: 'Claimed', value: counts.Claimed, iconName: 'checkCircle', tone: 'neutral' },
+      { label: 'Voided', status: 'Voided', value: counts.Voided, iconName: 'xCircle', tone: 'neutral' }
     ];
     const grid = document.getElementById('warStatGrid');
     grid.className = 'stat-grid stat-grid-5';
     grid.innerHTML = stats.map(function (s) {
-      return '<div class="stat-card tone-' + s.tone + '"><div class="stat-icon tone-' + s.tone + '">' + icon(s.iconName) + '</div>' +
-        '<div class="stat-label">' + s.label + '</div><div class="stat-value">' + s.value + '</div></div>';
+      const isSelected = activeStatus === s.status;
+      return '<button type="button" class="stat-card tone-' + s.tone + (isSelected ? ' is-active' : '') + '" data-war-status="' + Utils.escapeHtml(s.status) + '" aria-pressed="' + (isSelected ? 'true' : 'false') + '" aria-label="Filter by ' + Utils.escapeHtml(s.label) + ' (' + s.value + ')">' +
+        '<div class="stat-icon tone-' + s.tone + '">' + icon(s.iconName) + '</div>' +
+        '<div class="stat-label">' + s.label + '</div><div class="stat-value">' + s.value + '</div></button>';
     }).join('');
   }
 
@@ -203,7 +206,19 @@ Boot.ready(function () {
     renderStats();
     renderTable();
     document.getElementById('warSearch').addEventListener('input', renderTable);
-    document.getElementById('warFilterStatus').addEventListener('change', renderTable);
+    document.getElementById('warFilterStatus').addEventListener('change', function () {
+      renderStats();
+      renderTable();
+    });
+    document.getElementById('warStatGrid').addEventListener('click', function (e) {
+      const card = e.target.closest('[data-war-status]');
+      if (!card) return;
+      const sel = document.getElementById('warFilterStatus');
+      const next = card.dataset.warStatus;
+      sel.value = (sel.value === next) ? '' : next;
+      renderStats();
+      renderTable();
+    });
 
     document.getElementById('warrantyTbody').addEventListener('click', function (e) {
       const viewBtn = e.target.closest('[data-view]');
