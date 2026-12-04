@@ -17,7 +17,7 @@ const {
   formatCooldownDuration
 } = require('../utils/lockout');
 
-const PW_RE = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
+const PW_RE = /^(?=.*[A-Za-z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).{8,}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const hashOtp = (otp) => crypto.createHash('sha256').update(String(otp)).digest('hex');
 
@@ -524,7 +524,7 @@ router.post('/reset-password', loginLimiter, wrap(async (req, res) => {
   if (!newPassword || !confirmPassword) throw bad('Please enter and confirm your new password.');
   if (newPassword !== confirmPassword) throw bad('Passwords do not match. Please re-enter the exact same password in both fields.');
   if (!PW_RE.test(newPassword)) {
-    throw bad('Password must be at least 8 characters and include a letter and a number.');
+    throw bad('Password must be at least 8 characters and include a letter, a number, and a special character.');
   }
 
   if (!user || !user.resetOtpHash || !user.resetOtpExpiresAt || !user.resetOtpVerified) {

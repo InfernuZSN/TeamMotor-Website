@@ -1769,7 +1769,7 @@ a.sidebar-user:hover { background: var(--ink-soft); text-decoration: none; }
    ========================================================================== */
 .page-dashboard { display: flex; flex-direction: column; gap: 0.875rem; }
 .dash-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-.dash-live { display: inline-flex; align-items: center; gap: .5rem; font-size: .8rem; color: var(--steel); font-weight: 600; }
+.dash-live { display: inline-flex; align-items: center; gap: .5rem; font-size: .8rem; color: var(--steel); font-weight: 600; font-variant-numeric: tabular-nums; }
 .dash-live-dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 rgba(23, 138, 76, .5); animation: dash-pulse 2.4s infinite; }
 .dash-live.is-stale .dash-live-dot { background: var(--warn-dot); animation: none; }
 @keyframes dash-pulse { 70% { box-shadow: 0 0 0 .5rem rgba(23, 138, 76, 0); } 100% { box-shadow: 0 0 0 0 rgba(23, 138, 76, 0); } }
@@ -1816,6 +1816,78 @@ a.sidebar-user:hover { background: var(--ink-soft); text-decoration: none; }
 .page-dashboard .stat-card.tone-ok .stat-sub { color: var(--ok); }
 .page-dashboard .stat-card.tone-warn .stat-sub { color: var(--warn); }
 .page-dashboard .stat-card.tone-danger .stat-sub { color: var(--danger); }
+
+/* Slow importance pulse on active Low Stock (yellow) and Out of Stock (red) Dashboard alerts */
+.page-dashboard .stat-card.is-alert-blink.tone-warn {
+  animation: tm-alert-blink-warn 2.6s ease-in-out infinite;
+}
+.page-dashboard .stat-card.is-alert-blink.tone-danger {
+  animation: tm-alert-blink-danger 2.6s ease-in-out infinite;
+}
+.page-dashboard .stat-card.is-alert-blink:hover {
+  animation-play-state: paused;
+}
+@keyframes tm-alert-blink-warn {
+  0%, 100% {
+    background-color: #fefce8;
+    border-color: var(--border);
+    border-top-color: var(--warn-dot);
+    box-shadow: 0 0 0 0 rgba(234, 179, 8, 0);
+  }
+  50% {
+    background-color: #fef3c7;
+    border-color: #eab308;
+    border-top-color: var(--warn-dot);
+    box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.25), 0 4px 14px rgba(234, 179, 8, 0.16);
+  }
+}
+@keyframes tm-alert-blink-danger {
+  0%, 100% {
+    background-color: #fef5f5;
+    border-color: var(--border);
+    border-top-color: var(--danger);
+    box-shadow: 0 0 0 0 rgba(224, 32, 32, 0);
+  }
+  50% {
+    background-color: #fee2e2;
+    border-color: #ef4444;
+    border-top-color: var(--danger);
+    box-shadow: 0 0 0 3px rgba(224, 32, 32, 0.22), 0 4px 14px rgba(224, 32, 32, 0.16);
+  }
+}
+@keyframes tm-alert-blink-warn-dark {
+  0%, 100% {
+    background-color: #332e1b;
+    border-color: #544b24;
+    border-top-color: var(--warn-dot);
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0);
+  }
+  50% {
+    background-color: #453c1e;
+    border-color: #eab308;
+    border-top-color: var(--warn-dot);
+    box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.30), 0 4px 16px rgba(234, 179, 8, 0.22);
+  }
+}
+@keyframes tm-alert-blink-danger-dark {
+  0%, 100% {
+    background-color: #362127;
+    border-color: #54313a;
+    border-top-color: #ef4444;
+    box-shadow: 0 0 0 0 rgba(248, 113, 113, 0);
+  }
+  50% {
+    background-color: #4c252e;
+    border-color: #ef4444;
+    border-top-color: #ef4444;
+    box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.32), 0 4px 16px rgba(239, 68, 68, 0.24);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-dashboard .stat-card.is-alert-blink {
+    animation: none !important;
+  }
+}
 
 .dash-panel { display: flex; flex-direction: column; gap: .75rem; padding: 1rem 1.125rem; height: auto; min-height: auto; }
 @media (max-width: 860px) { .dash-panel { height: auto; } }
@@ -3117,6 +3189,12 @@ html[data-theme="dark"] .page-dashboard .stat-card.tone-danger {
   background: #362127;
   border-color: #54313a;
   border-top-color: #ef4444;
+}
+html[data-theme="dark"] .page-dashboard .stat-card.is-alert-blink.tone-warn {
+  animation: tm-alert-blink-warn-dark 2.6s ease-in-out infinite;
+}
+html[data-theme="dark"] .page-dashboard .stat-card.is-alert-blink.tone-danger {
+  animation: tm-alert-blink-danger-dark 2.6s ease-in-out infinite;
 }
 html[data-theme="dark"] .page-dashboard .stat-card.tone-neutral {
   border-top-color: #64748b;

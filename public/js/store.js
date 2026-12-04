@@ -595,7 +595,12 @@ const Api = (function () {
     get: function (p) { return request('GET', p); },
     post: function (p, b, opts) { return request('POST', p, b === undefined ? {} : b, opts); },
     put: function (p, b, opts) { return request('PUT', p, b === undefined ? {} : b, opts); },
-    del: function (p, opts) { return request('DELETE', p, undefined, opts); },
+    del: function (p, bodyOrOpts, opts) {
+      if (bodyOrOpts && typeof bodyOrOpts === 'object' && ('keepalive' in bodyOrOpts) && opts === undefined) {
+        return request('DELETE', p, undefined, bodyOrOpts);
+      }
+      return request('DELETE', p, bodyOrOpts, opts);
+    },
     detect: detect,
     mode: function () { return 'server'; },
     getToken: getToken,

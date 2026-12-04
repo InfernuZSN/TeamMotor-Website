@@ -16,9 +16,9 @@ Boot.ready(function () {
     const monthTotal = Analytics.sumTotal(month);
     const avgTotal = sales.length ? Analytics.sumTotal(sales) / sales.length : 0;
     const stats = [
-      { label: "Today's Sales", value: Utils.formatCardPHP(todayTotal), title: Utils.formatPHP(todayTotal), sub: today.length + ' transaction' + (today.length === 1 ? '' : 's'), iconName: 'trendUp', tone: 'ok' },
-      { label: 'Weekly Sales', value: Utils.formatCardPHP(weekTotal), title: Utils.formatPHP(weekTotal), sub: week.length + ' transactions', iconName: 'sales', tone: 'ok' },
-      { label: 'Monthly Sales', value: Utils.formatCardPHP(monthTotal), title: Utils.formatPHP(monthTotal), sub: month.length + ' transactions', iconName: 'sales', tone: 'ok' },
+      { label: "Today's Sales", value: Utils.formatCardPHP(todayTotal), title: Utils.formatPHP(todayTotal), sub: today.length + ' transaction' + (today.length === 1 ? '' : 's'), iconName: 'trendUp', tone: 'neutral' },
+      { label: 'Weekly Sales', value: Utils.formatCardPHP(weekTotal), title: Utils.formatPHP(weekTotal), sub: week.length + ' transactions', iconName: 'sales', tone: 'neutral' },
+      { label: 'Monthly Sales', value: Utils.formatCardPHP(monthTotal), title: Utils.formatPHP(monthTotal), sub: month.length + ' transactions', iconName: 'sales', tone: 'neutral' },
       { label: 'Total Transactions', value: sales.length >= 10000000 ? (sales.length >= 1e9 ? (sales.length / 1e9).toFixed(1) + 'B' : (sales.length / 1e6).toFixed(1) + 'M') : sales.length.toLocaleString('en-PH'), title: sales.length.toLocaleString('en-PH'), sub: 'All-time (completed sales)', iconName: 'cart', tone: 'neutral' },
       { label: 'Average Transaction', value: Utils.formatCardPHP(avgTotal), title: Utils.formatPHP(avgTotal), sub: 'Per completed sale', iconName: 'trendUp', tone: 'neutral' }
     ];
@@ -58,8 +58,8 @@ Boot.ready(function () {
     const n = function (c, w) { return c + ' ' + w + (c === 1 ? '' : 's'); };
     document.getElementById('eodDate').textContent = ref.toLocaleDateString('en-PH', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
     document.getElementById('eodGrid').innerHTML =
-      card('Completed sales', gross, n(completed.length, 'sale'), 'is-ok') +
-      card('Voided / refunded', voided, n(reversed.length, 'sale'), reversed.length ? 'is-bad' : '') +
+      card('Completed sales', gross, n(completed.length, 'sale'), '') +
+      card('Voided / refunded', voided, n(reversed.length, 'sale'), '') +
       card('Net sales', net, 'completed \u2212 earlier sales reversed today', 'is-net') +
       card('Discounts given', discounts, 'on completed sales', '');
     const methods = PAYMENT_METHODS;

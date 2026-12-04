@@ -435,7 +435,7 @@ Boot.ready(function () {
     const current = $('pwCurrent').value, next = $('pwNew').value, confirm = $('pwConfirm').value;
     if (!current || !next) { showToast('Enter your current and new password.', 'danger'); return; }
     if (next !== confirm) { showToast('New password and confirmation do not match.', 'danger'); return; }
-    if (!/^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(next)) { showToast('New password needs at least 8 characters, including a letter and a number.', 'danger'); return; }
+    if (!/^(?=.*[A-Za-z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).{8,}$/.test(next)) { showToast('New password needs at least 8 characters, including a letter, a number, and a special character.', 'danger'); return; }
     await Utils.withBusy($('savePasswordBtn'), async function () {
       try {
         const r = await Api.put('/users/me/password', { currentPassword: current, newPassword: next });

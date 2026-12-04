@@ -53,9 +53,9 @@ Boot.ready(function () {
     });
     const activeStatus = (document.getElementById('warFilterStatus') || {}).value || '';
     const stats = [
-      { label: 'Active', status: 'Active', value: counts.Active, iconName: 'shield', tone: 'ok' },
-      { label: 'Expiring Soon', status: 'Expiring Soon', value: counts['Expiring Soon'], iconName: 'clock', tone: 'warn' },
-      { label: 'Expired', status: 'Expired', value: counts.Expired, iconName: 'xCircle', tone: 'danger' },
+      { label: 'Active', status: 'Active', value: counts.Active, iconName: 'shield', tone: 'neutral' },
+      { label: 'Expiring Soon', status: 'Expiring Soon', value: counts['Expiring Soon'], iconName: 'clock', tone: 'neutral' },
+      { label: 'Expired', status: 'Expired', value: counts.Expired, iconName: 'xCircle', tone: 'neutral' },
       { label: 'Claimed', status: 'Claimed', value: counts.Claimed, iconName: 'checkCircle', tone: 'neutral' },
       { label: 'Voided', status: 'Voided', value: counts.Voided, iconName: 'xCircle', tone: 'neutral' }
     ];

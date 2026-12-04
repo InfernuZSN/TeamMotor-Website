@@ -75,12 +75,11 @@ Boot.ready(function () {
     const session = getSession();
     const isStaff = session ? session.role === 'Staff' : false;
     const todayTotal = Analytics.sumTotal(d.todaySales), yTotal = Analytics.sumTotal(d.ySoFar);
-    let salesTone = 'neutral', salesSub;
+    let salesSub;
     if (!d.todaySales.length) { salesSub = 'No sales yet today'; }
-    else if (!yTotal) { salesTone = 'ok'; salesSub = '\u2713 ' + d.todaySales.length + ' transaction' + (d.todaySales.length === 1 ? '' : 's'); }
+    else if (!yTotal) { salesSub = '\u2713 ' + d.todaySales.length + ' transaction' + (d.todaySales.length === 1 ? '' : 's'); }
     else {
       const pct = Math.round((todayTotal - yTotal) / yTotal * 100);
-      salesTone = pct >= 0 ? 'ok' : 'danger';
       salesSub = (pct >= 0 ? '\u25B2 ' : '\u25BC ') + Math.abs(pct) + '% vs this time yesterday';
     }
     const unitsSold = unitsIn(d.periodSales);
@@ -90,21 +89,21 @@ Boot.ready(function () {
       // Staff Dashboard: excludes Today's Sales and Upcoming Warranties; adds Stocked Products in between Total Products and Low Stock
       cards = [
         { href: 'inventory.html', label: 'Total Products', value: d.products.length, sub: d.categories.length + ' categories \u00B7 ' + d.units.toLocaleString('en-PH') + ' units in stock', icon: 'box', tone: 'neutral' },
-        { view: 'stockin', label: 'Stocked Products', value: (d.unitsStocked || 0).toLocaleString('en-PH'), sub: d.unitsStocked ? '\u2713 units added ' + PERIOD_LABEL[period] : 'No stock added ' + PERIOD_LABEL[period], icon: 'stockIn', tone: d.unitsStocked ? 'ok' : 'neutral' },
-        { view: 'low', label: 'Low Stock', value: d.low.length, sub: d.low.length ? '! At or below reorder level' : '\u2713 All above reorder level', icon: 'alertTriangle', tone: d.low.length ? 'warn' : 'ok' },
-        { view: 'out', label: 'Out of Stock', value: d.out.length, sub: d.out.length ? '! Needs immediate restock' : '\u2713 Nothing sold out', icon: 'xCircle', tone: d.out.length ? 'danger' : 'ok' },
-        { view: 'perf', label: 'Products Sold', value: unitsSold.toLocaleString('en-PH'), sub: unitsSold ? '\u2713 units ' + PERIOD_LABEL[period] : 'No units sold ' + PERIOD_LABEL[period], icon: 'cart', tone: unitsSold ? 'ok' : 'neutral' }
+        { view: 'stockin', label: 'Stocked Products', value: (d.unitsStocked || 0).toLocaleString('en-PH'), sub: d.unitsStocked ? '\u2713 units added ' + PERIOD_LABEL[period] : 'No stock added ' + PERIOD_LABEL[period], icon: 'stockIn', tone: 'neutral' },
+        { view: 'low', label: 'Low Stock', value: d.low.length, sub: d.low.length ? '! At or below reorder level' : '\u2713 All above reorder level', icon: 'alertTriangle', tone: d.low.length ? 'warn' : 'neutral', blink: d.low.length > 0 },
+        { view: 'out', label: 'Out of Stock', value: d.out.length, sub: d.out.length ? '! Needs immediate restock' : '\u2713 Nothing sold out', icon: 'xCircle', tone: d.out.length ? 'danger' : 'neutral', blink: d.out.length > 0 },
+        { view: 'perf', label: 'Products Sold', value: unitsSold.toLocaleString('en-PH'), sub: unitsSold ? '\u2713 units ' + PERIOD_LABEL[period] : 'No units sold ' + PERIOD_LABEL[period], icon: 'cart', tone: 'neutral' }
       ];
     } else {
       // Admin Dashboard: shows all operational and financial overview cards (including Stocked Products in between Total Products and Low Stock)
       cards = [
-        { view: 'recent', label: "Today's Sales", value: Utils.formatCardPHP(todayTotal), title: Utils.formatPHP(todayTotal), sub: salesSub, icon: 'trendUp', tone: salesTone },
+        { view: 'recent', label: "Today's Sales", value: Utils.formatCardPHP(todayTotal), title: Utils.formatPHP(todayTotal), sub: salesSub, icon: 'trendUp', tone: 'neutral' },
         { href: 'inventory.html', label: 'Total Products', value: d.products.length, sub: d.categories.length + ' categories \u00B7 ' + d.units.toLocaleString('en-PH') + ' units in stock', icon: 'box', tone: 'neutral' },
-        { view: 'stockin', label: 'Stocked Products', value: (d.unitsStocked || 0).toLocaleString('en-PH'), sub: d.unitsStocked ? '\u2713 units added ' + PERIOD_LABEL[period] : 'No stock added ' + PERIOD_LABEL[period], icon: 'stockIn', tone: d.unitsStocked ? 'ok' : 'neutral' },
-        { view: 'low', label: 'Low Stock', value: d.low.length, sub: d.low.length ? '! At or below reorder level' : '\u2713 All above reorder level', icon: 'alertTriangle', tone: d.low.length ? 'warn' : 'ok' },
-        { view: 'out', label: 'Out of Stock', value: d.out.length, sub: d.out.length ? '! Needs immediate restock' : '\u2713 Nothing sold out', icon: 'xCircle', tone: d.out.length ? 'danger' : 'ok' },
-        { view: 'perf', label: 'Products Sold', value: unitsSold.toLocaleString('en-PH'), sub: unitsSold ? '\u2713 units ' + PERIOD_LABEL[period] : 'No units sold ' + PERIOD_LABEL[period], icon: 'cart', tone: unitsSold ? 'ok' : 'neutral' },
-        { view: 'warranty', label: 'Upcoming Warranties', value: d.warrantySoon.length, sub: d.warrantySoon.length ? '! Expiring soon' : '\u2713 None expiring soon', icon: 'shield', tone: d.warrantySoon.length ? 'warn' : 'ok' }
+        { view: 'stockin', label: 'Stocked Products', value: (d.unitsStocked || 0).toLocaleString('en-PH'), sub: d.unitsStocked ? '\u2713 units added ' + PERIOD_LABEL[period] : 'No stock added ' + PERIOD_LABEL[period], icon: 'stockIn', tone: 'neutral' },
+        { view: 'low', label: 'Low Stock', value: d.low.length, sub: d.low.length ? '! At or below reorder level' : '\u2713 All above reorder level', icon: 'alertTriangle', tone: d.low.length ? 'warn' : 'neutral', blink: d.low.length > 0 },
+        { view: 'out', label: 'Out of Stock', value: d.out.length, sub: d.out.length ? '! Needs immediate restock' : '\u2713 Nothing sold out', icon: 'xCircle', tone: d.out.length ? 'danger' : 'neutral', blink: d.out.length > 0 },
+        { view: 'perf', label: 'Products Sold', value: unitsSold.toLocaleString('en-PH'), sub: unitsSold ? '\u2713 units ' + PERIOD_LABEL[period] : 'No units sold ' + PERIOD_LABEL[period], icon: 'cart', tone: 'neutral' },
+        { view: 'warranty', label: 'Upcoming Warranties', value: d.warrantySoon.length, sub: d.warrantySoon.length ? '! Expiring soon' : '\u2713 None expiring soon', icon: 'shield', tone: 'neutral' }
       ];
     }
 
@@ -114,27 +113,22 @@ Boot.ready(function () {
       grid.classList.toggle('has-7-cards', cards.length === 7);
     }
     grid.innerHTML = cards.map(function (c) {
+      const cls = 'stat-card tone-' + c.tone + (c.blink ? ' is-alert-blink' : '');
       const inner = '<div class="stat-icon tone-' + c.tone + '">' + icon(c.icon) + '</div>' +
         '<div class="stat-label">' + c.label + '</div><div class="stat-value">' + c.value + '</div><div class="stat-sub">' + c.sub + '</div>';
       const aria = ' aria-label="' + esc(c.label + ': ' + String(c.value).replace(/<[^>]*>/g, '') + '. ' + c.sub.replace(/^[\u2713!\u25B2\u25BC]\s*/, '')) + '"';
       const titleAttr = c.title ? ' title="' + esc(c.title) + '"' : '';
       return c.href
-        ? '<a class="stat-card tone-' + c.tone + '" href="' + c.href + '"' + aria + titleAttr + '>' + inner + '</a>'
-        : '<button type="button" class="stat-card tone-' + c.tone + '" data-view="' + c.view + '"' + aria + titleAttr + '>' + inner + '</button>';
+        ? '<a class="' + cls + '" href="' + c.href + '"' + aria + titleAttr + '>' + inner + '</a>'
+        : '<button type="button" class="' + cls + '" data-view="' + c.view + '"' + aria + titleAttr + '>' + inner + '</button>';
     }).join('');
   }
 
   /* ---------- chips that choose the panel view ---------- */
   function renderChips(d) {
     const chips = [
-      { v: 'recent', label: 'Recent Sales' },
       { v: 'trend', label: 'Sales Trend' },
-      { v: 'low', label: 'Low Stock', n: d.low.length, tone: 'warn' },
-      { v: 'out', label: 'Out of Stock', n: d.out.length, tone: 'danger' },
-      { v: 'expiring', label: 'Expiring', n: d.expired.length + d.expiring.length, tone: d.expired.length > 0 ? 'danger' : (d.expiring.length > 0 ? 'warn' : '') },
-      { v: 'warranty', label: 'Warranties', n: d.warrantySoon.length, tone: d.warrantySoon.length > 0 ? 'warn' : '' },
-      { v: 'stockin', label: 'Recent Stock-In' },
-      { v: 'perf', label: 'Top / Slow Sellers' }
+      { v: 'expiring', label: 'Expiring', n: d.expired.length + d.expiring.length, tone: d.expired.length > 0 ? 'danger' : (d.expiring.length > 0 ? 'warn' : '') }
     ];
     $('dashViews').innerHTML = chips.map(function (c) {
       const toneClass = c.tone ? ' is-' + c.tone : (c.bad ? ' is-bad' : '');
@@ -302,11 +296,22 @@ Boot.ready(function () {
   }
   function setView(v) { view = v; $('dashBody').scrollTop = 0; render(); }
 
-  /* ---------- live refresh ---------- */
+  /* ---------- live clock & auto-refresh ---------- */
+  let liveOk = true;
+  function tickClock() {
+    if (!liveOk) return;
+    const el = $('dashUpdated');
+    if (el) el.textContent = 'Live \u00B7 ' + new Date().toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  }
   function stamp(ok) {
+    liveOk = !!ok;
     const live = $('dashLive');
-    live.classList.toggle('is-stale', !ok);
-    $('dashUpdated').textContent = ok ? 'Live \u00B7 updated ' + new Date().toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', second: '2-digit' }) : 'Could not refresh \u2014 showing last data';
+    if (live) live.classList.toggle('is-stale', !liveOk);
+    if (liveOk) tickClock();
+    else {
+      const el = $('dashUpdated');
+      if (el) el.textContent = 'Could not refresh \u2014 showing last data';
+    }
   }
   let refreshing = false;
   async function refresh() {
@@ -331,8 +336,9 @@ Boot.ready(function () {
       document.querySelectorAll('#periodChips .chip').forEach(function (x) { x.classList.toggle('active', x === c); });
       render();
     });
+    setInterval(function () { if (!document.hidden) tickClock(); }, 1000);
     setInterval(refresh, 30000);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) { tickClock(); refresh(); } });
     window.addEventListener('store:refreshed', function () {
       if (document.body.classList.contains('shift-locked')) return;
       if (!refreshing) { render(); stamp(true); }

@@ -393,6 +393,7 @@
           steps: [
             '<strong>Create Account</strong>: Click <strong>+ Add User</strong>, enter the employee&rsquo;s full name, username, email, and initial password, and assign either the <strong>Staff</strong> or <strong>Admin</strong> role.',
             '<strong>Status & Role Updates</strong>: Edit an employee to change their role, reset a forgotten password, or set their status to <em>Inactive</em> to revoke login access.',
+            '<strong>Admin Password Confirmation</strong>: For account security, adding, editing, locking/unlocking, or deleting any user requires entering your own Admin account password before the change is applied.',
             '<strong>Shift Attendance Logs</strong>: Click the <strong>Shifts</strong> (clock) button on any staff row to inspect their clock-in/out history, active duty status, and total hours worked.'
           ],
           tip: 'To prevent accidental lockouts, the system prevents you from deleting your own currently signed-in Admin account.'

@@ -1149,10 +1149,16 @@ test('Dashboard Panel: Unconstrained natural height, chip status tones, and visu
   // Divider line under chip tabs
   assert.ok(styleCss.includes('.dash-views { flex-shrink: 0; border-bottom: 1px solid var(--border); padding-bottom: .75rem; }'), 'dash-views must have border-bottom divider');
 
-  // Chip status colors
+  // Chip status colors & streamlined chip bar (only Sales Trend & Expiring; card-backed views stay clickable via top stat cards)
   assert.ok(styleCss.includes('.chip-count.is-warn'), 'style.css must have warning chip count color');
   assert.ok(styleCss.includes('.chip-count.is-danger') || styleCss.includes('.chip-count.is-bad'), 'style.css must have danger chip count color');
-  assert.ok(dashJs.includes("tone: 'warn'") && dashJs.includes("tone: 'danger'"), 'dashboard.js must assign warn and danger tones to low and out of stock chips');
+  const chipFn = dashJs.slice(dashJs.indexOf('function renderChips('), dashJs.indexOf('/* ---------- panel views ---------- */'));
+  assert.ok(chipFn.includes("label: 'Sales Trend'") && chipFn.includes("label: 'Expiring'"), 'dashboard.js chip bar must keep Sales Trend and Expiring chips');
+  assert.ok(chipFn.includes("'danger'") && chipFn.includes("'warn'"), 'dashboard.js Expiring chip must assign danger and warn tones');
+  ['Recent Sales', 'Low Stock', 'Out of Stock', 'Warranties', 'Recent Stock-In', 'Top / Slow Sellers'].forEach(removed => {
+    assert.ok(!chipFn.includes("label: '" + removed + "'"), 'dashboard.js chip bar must omit redundant card-backed chip: ' + removed);
+  });
+  assert.ok(dashJs.includes('function tickClock()') && dashJs.includes('setInterval(function () { if (!document.hidden) tickClock(); }, 1000);'), 'dashboard.js must tick the live clock every second without requiring reload');
 });
 
 test('Dashboard & Sales Analysis: Mobile horizontal sales trend bars with visible income values', () => {
@@ -2013,13 +2019,14 @@ test('Dark / Light Mode: custom sun/moon toggle next to User Guide, soft charcoa
   const salesJs = fs.readFileSync(resolveRoot('public/js/sales.js'), 'utf8');
   const warJs = fs.readFileSync(resolveRoot('public/js/warranty.js'), 'utf8');
   const setHtml = fs.readFileSync(resolveRoot('public/settings.html'), 'utf8');
-  assert.ok(dashJs.includes("label: 'Low Stock'") && !dashJs.includes("label: 'Low Stock', value: d.low.length, sub: d.low.length ? '! At or below reorder level' : '\\u2713 All above reorder level', icon: 'alertTriangle', tone: d.low.length ? 'danger'"), 'Dashboard Low Stock card must use warn tone');
-  assert.ok(dashJs.includes("label: 'Upcoming Warranties'") && dashJs.includes("tone: d.warrantySoon.length ? 'warn' : 'ok'"), 'Dashboard Upcoming Warranties card must use warn tone');
+  assert.ok(dashJs.includes("label: 'Low Stock'") && dashJs.includes("tone: d.low.length ? 'warn' : 'neutral', blink: d.low.length > 0"), 'Dashboard Low Stock card must be yellow with slow blink when > 0 and neutral when 0');
+  assert.ok(dashJs.includes("label: 'Out of Stock'") && dashJs.includes("tone: d.out.length ? 'danger' : 'neutral', blink: d.out.length > 0"), 'Dashboard Out of Stock card must be red with slow blink when > 0 and neutral when 0');
+  assert.ok(dashJs.includes("label: 'Upcoming Warranties'") && dashJs.includes("icon: 'shield', tone: 'neutral'") && !dashJs.includes("tone: 'ok'"), 'All Dashboard cards except active Low Stock / Out of Stock must use neutral tone');
+  assert.ok(styleCss.includes('@keyframes tm-alert-blink-warn') && styleCss.includes('@keyframes tm-alert-blink-danger') && styleCss.includes('@keyframes tm-alert-blink-warn-dark') && styleCss.includes('@keyframes tm-alert-blink-danger-dark'), 'style.css must define slow alert blink keyframes for both Light and Dark modes');
   assert.ok(styleCss.includes('.stat-card.tone-warn { border-top-color: var(--warn-dot); }') && styleCss.includes('.chip-count.is-warn { background: var(--warn-dot);'), 'Warning cards and chips must share the same unified yellow variable (--warn-dot)');
   assert.ok(styleCss.includes('.stat-card.tone-danger { border-top-color: var(--danger); }') && styleCss.includes('.stat-card.tone-neutral { border-top-color: var(--ink-softer); }'), 'Danger and neutral stat cards must use consistent dashboard red and neutral dark borders globally');
-  assert.ok(salesJs.includes("label: 'Weekly Sales'") && salesJs.includes("iconName: 'sales', tone: 'ok'"), 'Sales Analysis Weekly & Monthly Sales cards must use green (ok) tone');
-  assert.ok(salesJs.includes("label: 'Total Transactions'") && salesJs.includes("iconName: 'cart', tone: 'neutral'") && salesJs.includes("label: 'Average Transaction'") && salesJs.includes("iconName: 'trendUp', tone: 'neutral'"), 'Sales Analysis Total & Average Transaction cards must use neutral tone');
-  assert.ok(warJs.includes("label: 'Claimed'") && warJs.includes("iconName: 'checkCircle', tone: 'neutral'") && warJs.includes("label: 'Voided'") && warJs.includes("iconName: 'xCircle', tone: 'neutral'"), 'Warranty Claimed and Voided cards must use neutral tone');
+  assert.ok(salesJs.includes("label: \"Today's Sales\"") && salesJs.includes("iconName: 'sales', tone: 'neutral'") && salesJs.includes("iconName: 'cart', tone: 'neutral'") && salesJs.includes("iconName: 'trendUp', tone: 'neutral'") && !salesJs.includes("tone: 'ok'") && salesJs.includes("card('Completed sales', gross, n(completed.length, 'sale'), '')") && salesJs.includes("card('Voided / refunded', voided, n(reversed.length, 'sale'), '')"), 'All Sales Analysis and Today\'s sales summary info cards must use uniform neutral styling');
+  assert.ok(warJs.includes("label: 'Active'") && warJs.includes("iconName: 'shield', tone: 'neutral'") && warJs.includes("iconName: 'clock', tone: 'neutral'") && warJs.includes("label: 'Expired', status: 'Expired', value: counts.Expired, iconName: 'xCircle', tone: 'neutral'") && warJs.includes("label: 'Claimed'") && warJs.includes("iconName: 'checkCircle', tone: 'neutral'") && warJs.includes("label: 'Voided'") && warJs.includes("iconName: 'xCircle', tone: 'neutral'"), 'All 5 Warranty info cards must use the uniform neutral tone');
   assert.ok(setHtml.includes('id="settingsPreview" class="receipt-paper"'), 'Settings receipt preview must use .receipt-paper white paper container');
   assert.ok(styleCss.includes('.rcpt-items thead, .rcpt-items thead tr { background: transparent; }'), 'Receipt table thead/tr must clear global dark thead background in Light Mode too');
   assert.ok(styleCss.includes('.rcpt-items thead { display: none; }') && styleCss.includes('.rcpt-items tr { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "nm nm nm" "qty pr am";'), 'On-screen receipt preview must match the 58mm thermal 2-line item layout');
@@ -2099,4 +2106,87 @@ test('Dark / Light Mode: custom sun/moon toggle next to User Guide, soft charcoa
   assert.ok(fakeBtn.innerHTML.includes('M19.6 14.8'), 'returning to light mode must restore moon icon');
   assert.strictEqual(fakeBtn.attrs['aria-pressed'], 'false');
   assert.strictEqual(fakeBtn.title, 'Switch to Dark Mode');
+});
+
+test('Users Menu Admin Password Confirmation: Add, Edit, Lock/Unlock, and Delete enforce Admin password on backend and UI', async () => {
+  const usersRoute = fs.readFileSync(resolveRoot('server/src/routes/users.js'), 'utf8');
+  const usersJs = fs.readFileSync(resolveRoot('public/js/users.js'), 'utf8');
+  const usersHtml = fs.readFileSync(resolveRoot('public/users.html'), 'utf8');
+  const storeCode = fs.readFileSync(resolveRoot('public/js/store.js'), 'utf8');
+
+  // Backend: verifyAdminPassword helper uses bcrypt against req.user.id and returns 400/403 (never 401)
+  assert.ok(usersRoute.includes('async function verifyAdminPassword(req)'), 'users route must define verifyAdminPassword(req)');
+  assert.ok(usersRoute.includes("throw bad('Please enter your account password to confirm this action.')"), 'blank password must return 400 bad');
+  assert.ok(usersRoute.includes("throw forbidden('Incorrect account password. Please try again.')"), 'wrong password must return 403 forbidden so session does not log out');
+
+  // All 5 Admin user-management routes must call await verifyAdminPassword(req)
+  const routeChecks = [
+    ["router.post('/', adminOnly", "router.put('/:id', adminOnly"],
+    ["router.put('/:id', adminOnly", "router.post('/:id/lock', adminOnly"],
+    ["router.post('/:id/lock', adminOnly", "router.post('/:id/unlock', adminOnly"],
+    ["router.post('/:id/unlock', adminOnly", "router.delete('/:id', adminOnly"],
+    ["router.delete('/:id', adminOnly", "router.put('/me/profile'"]
+  ];
+  for (const [startMarker, endMarker] of routeChecks) {
+    const seg = usersRoute.slice(usersRoute.indexOf(startMarker), usersRoute.indexOf(endMarker));
+    assert.ok(seg.includes('await verifyAdminPassword(req);'), startMarker + ' must enforce await verifyAdminPassword(req)');
+  }
+
+  // Frontend modal & wiring for Add, Edit, Lock/Unlock, and Delete
+  assert.ok(usersHtml.includes('id="adminVerifyModalOverlay"') && usersHtml.includes('id="adminVerifyPassword"') && usersHtml.includes('id="adminVerifyForm"'), 'users.html must provide the Admin Password Confirmation modal');
+  assert.ok(usersJs.includes('function requireAdminPassword(') && usersJs.includes('adminPassword: adminPassword'), 'users.js must prompt for Admin password before Add, Edit, Lock/Unlock, and Delete');
+  assert.ok(usersJs.includes("Api.del('/users/' + encodeURIComponent(userId), { adminPassword: adminPassword })"), 'deleteUser must send adminPassword with DELETE /users/:id');
+
+  // Behavioral check: Api.del sends JSON body for { adminPassword } while preserving { keepalive: true } option
+  const calls = [];
+  const ctx = {
+    URLSearchParams,
+    CustomEvent: function (name) { this.type = name; },
+    fetch: (url, opts) => {
+      calls.push({ url, opts });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) });
+    },
+    location: { pathname: '/users.html', replace() {} },
+    document: { readyState: 'complete', addEventListener() {}, body: {} },
+    console, Date, Math, Set, Array, Object, String, Number, JSON, RegExp, Promise
+  };
+  ctx.window = {
+    localStorage: { getItem: () => 'tok', setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    dispatchEvent() {},
+    TEAMMOTOR_API_BASE: ''
+  };
+  vm.runInNewContext(storeCode + '; this.Api = Api;', ctx);
+
+  await ctx.Api.del('/users/USR-002', { adminPassword: 'Secret123' });
+  await ctx.Api.del('/notifications/NTF-001', { keepalive: true });
+  assert.strictEqual(calls[0].opts.method, 'DELETE');
+  assert.strictEqual(calls[0].opts.body, JSON.stringify({ adminPassword: 'Secret123' }));
+  assert.strictEqual(calls[0].opts.headers['Content-Type'], 'application/json');
+  assert.strictEqual(calls[1].opts.body, undefined, 'keepalive-only options object must not be serialized as DELETE body');
+  assert.strictEqual(calls[1].opts.keepalive, true, 'keepalive flag must still pass through to fetch');
+});
+
+test('Password Complexity Policy: requires 8+ chars with letter, number, and special character across Users, Profile, and Forgot Password', () => {
+  const expectedReStr = '/^(?=.*[A-Za-z])(?=.*\\d)(?=.*[^A-Za-z0-9\\s]).{8,}$/';
+  const files = [
+    'server/src/routes/users.js',
+    'server/src/routes/auth.js',
+    'public/js/users.js',
+    'public/js/profile.js',
+    'public/login.html'
+  ];
+  for (const rel of files) {
+    const src = fs.readFileSync(resolveRoot(rel), 'utf8');
+    assert.ok(src.includes(expectedReStr), rel + ' must enforce letter + number + special character regex');
+    assert.ok(src.includes('special character'), rel + ' must mention special character in user-facing validation message');
+  }
+  const re = /^(?=.*[A-Za-z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).{8,}$/;
+  assert.strictEqual(re.test('Pass1234'), false, 'must reject password without special character');
+  assert.strictEqual(re.test('Pass 123'), false, 'must reject space as special character');
+  assert.strictEqual(re.test('Pas@123'), false, 'must reject password shorter than 8 characters');
+  assert.strictEqual(re.test('1234567!'), false, 'must reject password without a letter');
+  assert.strictEqual(re.test('PassWord!'), false, 'must reject password without a number');
+  assert.strictEqual(re.test('Pass@123'), true, 'must accept 8+ char password with letter, number, and special character');
+  assert.strictEqual(re.test('Motor-2026'), true, 'must accept hyphen as special character');
 });
