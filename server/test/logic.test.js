@@ -2036,6 +2036,7 @@ test('Dark / Light Mode: custom sun/moon toggle next to User Guide, soft charcoa
   const max360Block = respCss.slice(respCss.indexOf('@media (max-width: 360px)'));
   assert.ok(max360Block.includes('grid-template-columns: repeat(2, minmax(0, 1fr)) !important;'), 'Mobile view at <= 360px must keep info cards compact at 2 per row');
   assert.ok(respCss.includes('.topbar-actions {\n    gap: .375rem;\n    flex-shrink: 0;') && respCss.includes('.topbar-title h1 {\n    font-size: 1.05rem;\n    margin: 0;\n    white-space: nowrap;'), 'Mobile topbar must prevent profile avatar clipping by shrinking title and spacing action icons cleanly');
+  assert.ok(styleCss.includes('.page-customers > .table-card .table-wrap {\n  width: 100%;\n  overflow-x: hidden;') && styleCss.includes('.page-customers > .table-card table {\n  width: 100%;\n  min-width: 0;\n  table-layout: fixed;'), 'Customers table must fit without horizontal scrolling');
 
   // Behavioral check: ThemeManager defaults to light, toggles cleanly, persists to localStorage, and swaps moon <-> sun icons
   const ls = new Map();

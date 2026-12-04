@@ -1911,7 +1911,63 @@ a.sidebar-user:hover { background: var(--ink-soft); text-decoration: none; }
 .chip-count.is-ok { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
 .badge-info { background: #e3ecfb; color: #1d4ed8; }
 
-/* ---- Sales: Transactions table responsive & zero horizontal scroll ---- */
+/* ---- Customers: table responsive & zero horizontal scroll ---- */
+.page-customers > .table-card .table-wrap {
+  width: 100%;
+  overflow-x: hidden;
+}
+.page-customers > .table-card table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  font-size: .82rem;
+}
+.page-customers > .table-card thead th {
+  padding: 0.65rem 0.5rem;
+  white-space: normal;
+  line-height: 1.2;
+  vertical-align: middle;
+}
+.page-customers > .table-card tbody td {
+  padding: 0.65rem 0.5rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  vertical-align: middle;
+}
+.page-customers > .table-card th:nth-child(1),
+.page-customers > .table-card td:nth-child(1) { width: 5.75rem; white-space: nowrap; }
+.page-customers > .table-card th:nth-child(2),
+.page-customers > .table-card td:nth-child(2) { width: 13%; }
+.page-customers > .table-card th:nth-child(3),
+.page-customers > .table-card td:nth-child(3) { width: 13%; }
+.page-customers > .table-card th:nth-child(4),
+.page-customers > .table-card td:nth-child(4) { width: auto; }
+.page-customers > .table-card th:nth-child(5),
+.page-customers > .table-card td:nth-child(5) { width: 5.5rem; }
+.page-customers > .table-card th:nth-child(6),
+.page-customers > .table-card td:nth-child(6) { width: 5.75rem; }
+.page-customers > .table-card th:nth-child(7),
+.page-customers > .table-card td:nth-child(7) { width: 6.25rem; }
+.page-customers > .table-card th:nth-child(8),
+.page-customers > .table-card td:nth-child(8) { width: 5.25rem; white-space: nowrap; }
+.page-customers > .table-card th:nth-child(9),
+.page-customers > .table-card td:nth-child(9) { width: 6.75rem; white-space: nowrap; }
+.page-customers > .table-card td:nth-child(9) .flex {
+  gap: 0.3rem;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.page-customers > .table-card td:nth-child(9) .icon-btn {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  padding: 0;
+}
+.page-customers > .table-card td:nth-child(9) .icon-btn svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
 .page-sales #tab-overview .table-wrap,
 .page-sales #tab-overview .table-wrap.is-scroll {
   width: 100%;
